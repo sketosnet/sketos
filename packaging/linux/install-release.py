@@ -107,7 +107,7 @@ def main():
             if contract.exists() and contract.read_text().strip() != manifest["storage_contract"]:
                 parser.error("storage implementation changed; a reviewed migration is required")
             installed = subprocess.run([
-                "dpkg-query", "--show", "--showformat=${Version}", "hearth"
+                "dpkg-query", "--show", "--showformat=${Version}", "sketos"
             ], capture_output=True, text=True)
             if installed.returncode == 0:
                 older = subprocess.run(["dpkg", "--compare-versions", manifest["version"], "lt", installed.stdout]).returncode == 0

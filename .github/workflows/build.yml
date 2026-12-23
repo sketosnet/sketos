@@ -9,6 +9,9 @@ permissions:
   contents: read
 jobs:
   build:
+    concurrency:
+      group: check-${{ github.ref }}-${{ matrix.os }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
@@ -48,15 +51,17 @@ jobs:
       - name: Mac service and menu
         if: runner.os == 'macOS'
         run: |
-          HEARTH_FORMULA_VERSION="$VERSION" cargo build --locked --release --features homebrew-mac --bin hearth-server
+          profile=release
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then profile=dev; fi
+          HEARTH_FORMULA_VERSION="$VERSION" cargo build --locked --profile "$profile" --features homebrew-mac --bin hearth-server
+          if [[ "$profile" == dev ]]; then profile=debug; fi
           bash packaging/homebrew/menu.sh "$RUNNER_TEMP/Sketos.app" "$GITHUB_RUN_NUMBER" "$VERSION"
           "$RUNNER_TEMP/Sketos.app/Contents/MacOS/Sketos" --test-channels
-          python3 packaging/homebrew/test.py target/release/hearth-server
+          python3 packaging/homebrew/test.py "target/$profile/hearth-server"
       - name: Build package and exercise install, upgrade, and signed APT
         if: runner.os == 'Linux'
         run: |
           cargo build --release --locked --bins
-          arch=$(dpkg --print-architecture)
           for n in 1 2; do
             python3 packaging/linux/build.py --version "0.9.0~ci.$n-1" --output "$RUNNER_TEMP/ci$n"
           done
