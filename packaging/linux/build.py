@@ -43,7 +43,7 @@ def stage_package(dest, binaries, version, architecture, dependencies, contract)
         f"Maintainer: Sketos maintainers <{CONTACT}>\n"
         "Conflicts: hearth\n"
         "Suggests: python3-pampy\n"
-        f"Depends: {dependencies}, passwd, util-linux, python3, gpgv, apt, systemd, ffmpeg, libimage-exiftool-perl, libheif-examples\n"
+        f"Depends: {dependencies}, passwd, util-linux, python3, gpgv, apt, systemd, ffmpeg, libimage-exiftool-perl, libheif-examples, libheif-plugin-libde265\n"
         "Section: net\nPriority: optional\nHomepage: https://github.com/sketosnet/sketos\n"
         "Description: Sketos household server\n"
         " Release binaries with a private systemd service and explicit signed updates.\n"
