@@ -157,9 +157,9 @@ with the actual private host, `Suites: stable`, `Components: main`, the Mini's
 architecture, and `Signed-By: /etc/apt/keyrings/hearth.gpg`. Never use
 `trusted=yes`, global `apt-key`, or disabled signature/expiry verification.
 
-Use `apt update`, inspect `apt-cache policy hearth`, and explicitly select a
-version with `apt install hearth=VERSION`. Keep previous versions in the pool;
-APT rollback uses `apt install --allow-downgrades hearth=PREVIOUS_VERSION` with
+Use `apt update`, inspect `apt-cache policy sketos`, and explicitly select a
+version with `apt install sketos=VERSION`. Keep previous versions in the pool;
+APT rollback uses `apt install --allow-downgrades sketos=PREVIOUS_VERSION` with
 the same storage compatibility checks. The release-copy helper and APT repo
 are two transports for the same immutable `.deb` files.
 

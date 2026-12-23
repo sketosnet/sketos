@@ -51,7 +51,7 @@ class ReleaseTests(unittest.TestCase):
         self.staging = self.root / "staging"
         self.incoming.mkdir()
         self.staging.mkdir()
-        self.package = self.incoming / "hearth_0.9.0~preview.1-1_amd64.deb"
+        self.package = self.incoming / "sketos_0.9.0~preview.1-1_amd64.deb"
         self.package.write_bytes(b"disposable package content")
         self.manifest = {
             "format": 1, "package": self.package.name, "version": "0.9.0~preview.1-1",
@@ -77,7 +77,7 @@ class ReleaseTests(unittest.TestCase):
             if command[:2] == ["dpkg", "--print-architecture"]:
                 return "amd64\n"
             if command[0] == "dpkg-deb":
-                return "hearth\n0.9.0~preview.1-1\namd64\n"
+                return "sketos\n0.9.0~preview.1-1\namd64\n"
             raise AssertionError(command)
         with patch.object(release.subprocess, "check_output", side_effect=metadata):
             return release.verify(self.incoming, self.staging, self.keyring)
