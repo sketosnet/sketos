@@ -364,6 +364,7 @@ legend{margin-bottom:.6em;padding:0}
 .storage-save{display:flex;flex-wrap:wrap;gap:.75em}
 
 .volume-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1.25em;margin-top:1.25em}
+.volume-cards+h3{margin-top:1.6em}
 .volume-card{border:1px solid var(--line);border-radius:1em;padding:1.25em}
 .volume-heading{display:flex;gap:.65em;align-items:center}
 .volume-heading h3{margin:0;overflow-wrap:anywhere}
@@ -707,6 +708,9 @@ div.scan-status,.scan-last{min-width:0;text-align:left;overflow-wrap:anywhere}
 .usage-pop>div small{text-align:right}
 .usage-dot,.volume-graphic span:before{display:inline-block;width:.75em;height:.75em;border-radius:50%}
 .volume-graphic{width:11em;height:11em;margin:1em auto;border-radius:50%;background:radial-gradient(closest-side,var(--surface) 67%,transparent 68%),conic-gradient(var(--accent) var(--used),#c5cbd2 0);display:flex;flex-direction:column;justify-content:center;align-items:center;gap:.35em}
+.volume-graphic.unmeasured{background:none;border:.9em dashed var(--line);box-sizing:border-box;color:var(--muted)}
+.volume-card>.volume-label{border-top:1px solid var(--line);margin-top:1em;padding-top:.8em;font-weight:600}
+.volume-card>.disk-size{font-weight:600}
 .volume-graphic span{display:flex;align-items:center;gap:.35em;font-size:.8em}
 .volume-graphic span:before{content:"";background:#c5cbd2}
 .volume-graphic span.used:before{background:var(--accent)}

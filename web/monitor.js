@@ -370,6 +370,37 @@ function originalsUsage(){
   load();
 }
 
+function validSpace(volume) {
+  return Number.isFinite(volume?.capacity)&&volume.capacity>0&&Number.isFinite(volume.available)&&
+    volume.available>=0&&volume.available<=volume.capacity;
+}
+
+// A partition size is not a measurement of used space. Show each mounted
+// filesystem separately, including shared APFS containers and multi-disk pools.
+function mountedSpace(mount,info) {
+  if(validSpace(mount)||mount.network)return mount;
+  const readings=(info.devices||[]).flatMap(d=>d.layers||[])
+    .filter(l=>l.mount===mount.path&&validSpace(l.space));
+  return readings.length===1?{...mount,...readings[0].space}:mount;
+}
+
+function driveVolumes(drive,info) {
+  const linked=new Map();
+  for(const layer of drive.layers||[]){
+    const path=layer.mount;
+    if(path==="/"&&validSpace(info.computer)){
+      linked.set("/",{...info.computer,path:"/",label:"This computer"});
+      continue;
+    }
+    for(const m of info.mounts||[]){
+      if(m.network||m.path==="/"||!(m.analytics??m.selectable))continue;
+      if(m.path!==path&&m.name!=="/dev/"+layer.name)continue;
+      linked.set(m.path,{...mountedSpace(m,info),label:m.path});
+    }
+  }
+  return [...linked.values()];
+}
+
 function inventoryPage() {
   const volumes=block("Connected volumes"),cards=el("div","volume-cards");
   volumes.dataset.section="connected-volumes";
@@ -378,31 +409,49 @@ function inventoryPage() {
   const physical=el("div","volume-cards"),physicalTitle=el("h3","","Connected physical drives");
   physicalTitle.hidden=physical.hidden=true;
   volumes.append(physicalTitle,physical);
-  function capacityCard(name,description,capacity,available,container=cards){
+  function capacityCard(name,description,capacity,available,container=cards,disk=null){
     const card=el("article","volume-card");
     const heading=el("div","volume-heading");heading.append(icon("drive"),el("h3","",name));
     card.append(heading,el("small","hint",description));
-    const known=Number.isFinite(capacity)&&capacity>0&&Number.isFinite(available)&&available>=0;
-    if(known){
-      const free=Math.min(capacity,available),used=capacity-free;
-      const graphic=el("div","volume-graphic");
-      graphic.style.setProperty("--used",100*used/capacity+"%");
-      graphic.setAttribute("role","img");
-      graphic.setAttribute("aria-label",name+" · "+size(used)+" used · "+size(free)+" free");
-      graphic.title=used.toLocaleString()+" bytes used · "+free.toLocaleString()+" bytes free";
-      for(const [label,bytes] of [["Used",used],["Free",free]]){
-        if(!bytes)continue;
-        const part=el("span",label.toLowerCase(),label);
-        part.append(el("b","",usagePercent(bytes/capacity)));
-        graphic.append(part);
+    if(disk){
+      card.append(el("small","disk-size",size(disk.size)+" physical disk"));
+      for(const volume of disk.volumes){
+        card.append(el("small","volume-label",volume.label+(volume.readonly?" · Read-only":"")));
+        addUsage(card,volume.label,volume.capacity,volume.available);
       }
-      card.append(graphic);
+      if(!disk.volumes.length)addUsage(card,name,disk.size,null,true);
+    }else addUsage(card,name,capacity,available);
+    container.append(card);
+  }
+  function addUsage(card,name,capacity,available,unlinked=false){
+    const known=validSpace({capacity,available});
+    const graphic=el("div","volume-graphic");
+    graphic.setAttribute("role","img");
+    if(!known){
+      const value=Number.isFinite(capacity)&&capacity>0?size(capacity):"Unknown";
+      graphic.classList.add("unmeasured");
+      graphic.append(el("b","",value),el("small","hint",unlinked?"Disk size":"Capacity"));
+      graphic.setAttribute("aria-label",name+" · "+value+" · usage unreported");
+      card.append(graphic,el("small","hint",unlinked?
+        "No linked volume reports usage. Disk size includes all partitions.":
+        "The mount isn’t reporting space. Check access or rescan after mounting."));
+      return;
+    }
+    const free=available,used=capacity-free;
+    graphic.style.setProperty("--used",100*used/capacity+"%");
+    graphic.setAttribute("aria-label",name+" · "+size(used)+" used · "+size(free)+" free");
+    graphic.title=used.toLocaleString()+" bytes used · "+free.toLocaleString()+" bytes free";
+    for(const [label,bytes] of [["Used",used],["Free",free]]){
+      if(!bytes)continue;
+      const part=el("span",label.toLowerCase(),label);
+      part.append(el("b","",usagePercent(bytes/capacity)));
+      graphic.append(part);
     }
     const facts=el("dl","volume-facts");
-    for(const [label,value] of [["Total",Number.isFinite(capacity)&&capacity>0?size(capacity):"Unavailable"],["Used",known?size(Math.max(0,capacity-available)):"Unavailable"],["Available",known?size(Math.min(capacity,available)):"Unavailable"]]){
-      const fact=el("div");fact.append(el("dt","",label),el("dd","",value));facts.append(fact);
+    for(const [label,bytes] of [["Volume",capacity],["Used",used],["Available",free]]){
+      const fact=el("div");fact.append(el("dt","",label),el("dd","",size(bytes)));facts.append(fact);
     }
-    card.append(facts);container.append(card);
+    card.append(graphic,facts);
   }
   function display(info) {
     stamp.textContent="Updated "+time(info.at);cards.replaceChildren();
@@ -411,7 +460,8 @@ function inventoryPage() {
     for(const mount of info.mounts||[]){
       if(!(mount.analytics??mount.selectable)||mount.path==="/"||info.localOnly)continue;
       const description=[mount.path,mount.network?"Network share":null,mount.readonly?"Read-only":null].filter(Boolean).join(" · ");
-      capacityCard(mount.path.split("/").filter(Boolean).at(-1)||mount.name,description,mount.capacity,mount.available);
+      const space=mountedSpace(mount,info);
+      capacityCard(mount.path.split("/").filter(Boolean).at(-1)||mount.name,description,space.capacity,space.available);
     }
     physical.replaceChildren();
     const drives=(info.devices||[]).filter(d=>!info.localOnly);
@@ -419,7 +469,7 @@ function inventoryPage() {
     for(const drive of drives){
       const filesystems=[...new Set((drive.layers||[]).map(l=>l.fs).filter(Boolean))];
       const description=[drive.name,drive.bus?.toUpperCase(),drive.media,...filesystems].filter(Boolean).join(" · ");
-      capacityCard(drive.model||drive.name,description,drive.size,null,physical);
+      capacityCard(drive.model||drive.name,description,null,null,physical,{size:drive.size,volumes:driveVolumes(drive,info)});
     }
   }
   let timer,revision=0;
