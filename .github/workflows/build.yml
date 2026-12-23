@@ -16,7 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
-    runs-on: ${{ matrix.os }}
+    # Use the standard Intel image while hosted Apple silicon capacity is limited.
+    runs-on: ${{ matrix.os == 'macos-15' && 'macos-15-intel' || matrix.os }}
     timeout-minutes: 45
     env:
       HEARTH_BUILD_COMMIT: ${{ github.sha }}
