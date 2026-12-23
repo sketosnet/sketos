@@ -1,0 +1,13 @@
+[Unit]
+Description=Sketos system accounts
+
+[Socket]
+ListenStream=/run/hearth-accounts.sock
+SocketUser=root
+SocketGroup=hearth
+SocketMode=0660
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

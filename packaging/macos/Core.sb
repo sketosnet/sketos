@@ -1,0 +1,11 @@
+;; launchd runs this profile as the non-login _hearth service user.
+(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write*
+    (subpath "/Library/Application Support/Hearth/Data")
+    (subpath "/Library/Application Support/Hearth/Console"))
+(deny file-read* (subpath "/Users") (subpath "/Volumes"))
+(deny network-outbound)
+(deny process-exec)
+(allow process-exec (literal "/Library/Application Support/Hearth/bin/hearth-server"))

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 880 586" width="880" height="586" role="img" aria-labelledby="title desc" font-family="system-ui, sans-serif" fill="#20252b">
+  <title id="title">Sketos appearance options</title>
+  <desc id="desc">The same task list in green and purple, with three different settings for text size and space between rows.</desc>
+  <defs>
+    <g id="open">
+      <circle cx="10" r="9" fill="none" stroke="#79818c" stroke-width="1.5"/>
+      <text x="32" y="5">Bake gingerbread</text>
+    </g>
+    <g id="done">
+      <circle cx="10" r="10" fill="currentColor"/>
+      <path d="M5.5 0l3 3 6-6" stroke="white" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="32" y="5" fill="#5f6773" text-decoration="line-through">Return library books</text>
+    </g>
+    <g id="heading" font-weight="600">
+      <text>Tasks</text>
+      <text x="292" text-anchor="end" fill="currentColor">+ New task</text>
+    </g>
+    <g id="comfy" font-size="18">
+      <rect width="328" height="170" rx="10" fill="#fff" stroke="#d9dfe5"/>
+      <use xlink:href="#heading" x="18" y="35"/>
+      <path d="M18 57h292M18 113h292" stroke="#e1e5e9"/>
+      <use xlink:href="#open" x="18" y="85"/>
+      <use xlink:href="#done" x="18" y="141"/>
+    </g>
+    <g id="normal" font-size="16">
+      <rect width="328" height="146" rx="10" fill="#fff" stroke="#d9dfe5"/>
+      <use xlink:href="#heading" x="18" y="30"/>
+      <path d="M18 49h292M18 97h292" stroke="#e1e5e9"/>
+      <use xlink:href="#open" x="18" y="73"/>
+      <use xlink:href="#done" x="18" y="121"/>
+    </g>
+    <g id="tight" font-size="15">
+      <rect width="328" height="134" rx="10" fill="#fff" stroke="#d9dfe5"/>
+      <use xlink:href="#heading" x="18" y="27"/>
+      <path d="M18 45h292M18 89h292" stroke="#e1e5e9"/>
+      <use xlink:href="#open" x="18" y="67"/>
+      <use xlink:href="#done" x="18" y="111"/>
+    </g>
+    <g id="samples">
+      <use xlink:href="#comfy" y="72"/>
+      <use xlink:href="#normal" y="262"/>
+      <use xlink:href="#tight" y="428"/>
+    </g>
+  </defs>
+  <rect width="880" height="586" fill="#f5f7fa" rx="12"/>
+  <g font-size="19" font-weight="600">
+    <text x="26" y="163">Comfy</text>
+    <text x="26" y="341">Normal</text>
+    <text x="26" y="501">Tight</text>
+    <g text-anchor="middle">
+      <text x="336" y="45" fill="#096844">Green</text>
+      <text x="692" y="45" fill="#6b36b8">Purple</text>
+    </g>
+  </g>
+  <use xlink:href="#samples" x="172" color="#096844"/>
+  <use xlink:href="#samples" x="528" color="#6b36b8"/>
+</svg>

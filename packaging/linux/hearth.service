@@ -1,0 +1,35 @@
+[Unit]
+Description=Sketos household server
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=hearth
+Group=hearth
+UMask=0077
+WorkingDirectory=/var/lib/hearth
+StateDirectory=hearth
+StateDirectoryMode=0700
+EnvironmentFile=/etc/hearth/service.conf
+ExecStart=/usr/lib/hearth/hearth-server --data /var/lib/hearth/core --port ${HEARTH_PORT}
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/hearth
+
+[Install]
+WantedBy=multi-user.target

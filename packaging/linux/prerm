@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+case "${1-}" in
+    remove|upgrade|deconfigure)
+        if [ -d /run/systemd/system ]; then systemctl stop hearth.service; fi ;;
+esac

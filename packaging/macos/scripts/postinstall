@@ -1,0 +1,54 @@
+#!/bin/bash
+# Provision a dedicated non-login account. No recursive ownership changes.
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+umask 077
+base="/Library/Application Support/Hearth"
+label=net.sketos.server
+job="/Library/LaunchDaemons/$label.plist"
+[[ "$3" == / && -d "$base" && ! -L "$base" && ! -L "$base/service-id" ]]
+if [[ ! -e "$base/service-id" ]]; then
+    [[ ! -e "$base/Data" && ! -e "$base/Console" && ! -e "$base/write-probe" ]]
+    # Reserve a free local service UID and GID, never reuse an existing identity.
+    uids=$(dscl . -list /Users UniqueID | awk '{print $NF}')
+    gids=$(dscl . -list /Groups PrimaryGroupID | awk '{print $NF}')
+    uid=499
+    while grep -qx "$uid" <<< "$uids"$'\n'"$gids"; do
+        uid=$((uid - 1))
+        [[ $uid -ge 400 ]] || exit 1
+    done
+    dscl . -create /Groups/_hearth
+    dscl . -create /Groups/_hearth PrimaryGroupID "$uid"
+    dscl . -create /Groups/_hearth Password '*'
+    dscl . -create /Users/_hearth
+    dscl . -create /Users/_hearth UserShell /usr/bin/false
+    dscl . -create /Users/_hearth NFSHomeDirectory /var/empty
+    dscl . -create /Users/_hearth Password '*'
+    dscl . -create /Users/_hearth IsHidden 1
+    dscl . -create /Users/_hearth PrimaryGroupID "$uid"
+    dscl . -create /Users/_hearth UniqueID "$uid"
+    [[ "$(id -u _hearth)" == "$uid" && "$(id -g _hearth)" == "$uid" ]]
+    mkdir "$base/Data" "$base/Console"
+    : > "$base/write-probe"
+    : > "$base/Data/first-install"
+    chown "$uid:$uid" "$base/write-probe" "$base/Data/first-install" "$base/Data"
+    chown "$uid:80" "$base/Console"
+    chmod 0750 "$base/Console"
+    echo "$uid" > "$base/service-id"
+    chmod 0644 "$base/service-id"
+fi
+chown root:wheel "$base" "$base/bin" "$job"
+chmod 0755 "$base" "$base/bin"
+chmod 0644 "$job"
+# A missing sandbox, invalid profile or failing service must never fall back to root.
+launchctl bootstrap system "$job"
+for attempt in {1..45}; do
+    if launchctl print "system/$label" | grep -q 'state = running' &&
+       /usr/sbin/lsof -nP -a -u _hearth -iTCP@127.0.0.1:8787 -sTCP:LISTEN >/dev/null 2>&1 &&
+       [[ -f "$base/Data/core/state.json" ]]; then
+        exit 0
+    fi
+    sleep 1
+done
+echo "Sketos could not start. The machine data was retained." >&2
+exit 1

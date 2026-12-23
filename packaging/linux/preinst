@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+case "${1-}" in
+    install|upgrade)
+        # Root-owned state survives package removal. No automatic migrations or
+        # downgrades across a changed storage implementation, even if its author
+        # forgot to bump a schema version.
+        contract=/var/lib/hearth-deploy/storage-contract
+        if [ -L /var/lib/hearth-deploy ] || [ -L "$contract" ]; then
+            echo 'Sketos deployment state must not be linked.' >&2; exit 1
+        fi
+        if [ -f "$contract" ]; then
+            [ "$(cat "$contract")" = '@CONTRACT@' ] || {
+                echo 'Storage implementation changed. Review and perform a separate migration before installing this package.' >&2
+                exit 1
+            }
+        elif [ -e /var/lib/hearth ] || [ -L /var/lib/hearth ]; then
+            echo 'Existing Sketos data has no package contract. Refusing to adopt or initialize it.' >&2
+            exit 1
+        fi
+        # Stop before dpkg replaces executables. No package hooks fetch or build.
+        if [ -d /run/systemd/system ] && systemctl cat hearth.service >/dev/null 2>&1; then
+            systemctl stop hearth.service
+        fi
+        ;;
+esac

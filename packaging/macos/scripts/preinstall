@@ -1,0 +1,42 @@
+#!/bin/bash
+# Only operate on the boot volume. Reject unrelated files and existing accounts.
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+base="/Library/Application Support/Hearth"
+label=net.sketos.server
+job="/Library/LaunchDaemons/$label.plist"
+fail() { echo "Sketos preflight failed. $*" >&2; exit 1; }
+[[ "$3" == / && -x /usr/bin/sandbox-exec ]] || fail "Requires the boot volume and a supported macOS sandbox."
+version=$(/usr/bin/sw_vers -productVersion)
+IFS=. read -r major minor _ <<< "$version"
+(( major > 12 || (major == 12 && minor >= 3) )) || fail "Requires macOS 12.3 or later."
+if [[ $(uname -m) == x86_64 && $(sysctl -n hw.optional.arm64 2>/dev/null || echo 0) != 1 ]]; then
+    (( major >= 13 )) || fail "Intel Macs require macOS 13 or later."
+fi
+for path in "$base" "$base/bin" "$base/bin/uninstall" "$base/bin/Core.sb" "$base/bin/hearth-server" "$base/service-id" "$base/Data" "$base/Console" "$base/write-probe" "$job" /Applications/Sketos.app; do
+    [[ ! -L "$path" ]] || fail "Unexpected symbolic link at $path."
+done
+if [[ -e /Applications/Sketos.app ]]; then
+    [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' /Applications/Sketos.app/Contents/Info.plist)" == "$label" ]] || fail "Applications already has an unrelated Sketos app."
+fi
+if [[ -e "$base" ]]; then
+    [[ "$(stat -f '%u:%g:%Lp' "$base")" == 0:0:755 && -f "$base/service-id" ]] || fail "Existing installation needs review."
+    [[ "$(stat -f '%u:%g:%Lp' "$base/service-id")" == 0:0:644 ]] || fail "Invalid identity record."
+    uid=$(cat "$base/service-id")
+    [[ "$uid" =~ ^4[0-9][0-9]$ && "$(id -u _hearth)" == "$uid" && "$(id -g _hearth)" == "$uid" ]] || fail "Service identity changed."
+    [[ "$(stat -f '%u:%g:%Lp' "$base/Data")" == "$uid:$uid:700" && "$(stat -f '%u:%g:%Lp' "$base/Console")" == "$uid:80:750" ]] || fail "Existing data permissions changed."
+    [[ -d "$base/Data/core" && ! -L "$base/Data/core" && -f "$base/Data/core/instance" && -f "$base/Data/core/state.json" ]] || fail "Existing Core store unavailable. No new store will be created."
+    [[ ! -L "$base/Data/core/instance" && ! -L "$base/Data/core/state.json" && "$(stat -f '%u:%g:%Lp' "$base/Data/core")" == "$uid:$uid:700" ]] || fail "Existing Core store needs review."
+    [[ -d "$base/Console" && -f "$base/write-probe" ]] || fail "Installation incomplete."
+    if launchctl print "system/$label" >/dev/null 2>&1; then
+        launchctl bootout "system/$label"
+    fi
+else
+    [[ ! -e "$job" ]] || fail "Existing launch daemon."
+    if id _hearth >/dev/null 2>&1 || dscl . -read /Groups/_hearth >/dev/null 2>&1; then
+        fail "The service name is already in use."
+    fi
+    if /usr/sbin/lsof -nP -iTCP:8787 -sTCP:LISTEN >/dev/null 2>&1; then
+        fail "Stop the earlier Sketos preview or free port 8787 before installation."
+    fi
+fi

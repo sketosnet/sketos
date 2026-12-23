@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Sketos Music · Vault import preview</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#172d29;background:#fbfaf6;font:15px/1.5 system-ui}header,main{padding:0 clamp(16px,5vw,86px)}header,nav,.filters,.top,.legend{display:flex;align-items:center;gap:18px;flex-wrap:wrap}header{padding-block:18px;border-bottom:1px solid #dedfd6}header strong{letter-spacing:-.5px;font-size:20px}header span{margin-left:auto;font-size:13px;color:#386459}small,.sub{display:block;color:#586964;font-size:13px}h1{font:normal clamp(36px,4.4vw,66px)/1 Georgia;letter-spacing:-.045em;margin:12px 0 18px}h2{font-size:19px;margin:0 0 12px}main{padding-block:38px 72px}.eyebrow{font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#467561;font-weight:750}p{margin:7px 0 14px}.stats,.cols{display:grid;grid-template-columns:repeat(4,1fr);gap:22px}.stats{border-radius:16px;background:#154b40;color:white;margin:25px 0;padding:26px 30px}.stats b{display:block;font:normal 36px Georgia;letter-spacing:-1px}.stats span{color:#daeee3;font-size:14px}.cols{grid-template-columns:1fr 1fr;margin:28px 0}article{border:1px solid #d9ded4;border-radius:14px;padding:22px;background:#fff}nav{border-bottom:1px solid #c3cdc2;gap:24px;margin-top:28px}button,input,select{font:inherit;color:inherit;border-radius:8px;padding:9px 12px;border:1px solid #c3cdc2;background:white;max-width:100%}button,summary{cursor:pointer}nav button{background:none;border:0;border-bottom:3px solid transparent;border-radius:0;padding:12px 0;font-weight:620}button[aria-pressed=true]{color:#096447;border-color:#096447}.filters{margin:22px 0;gap:12px}input{width:min(100%,360px)}.filters small{margin-left:auto}details,.row{border-bottom:1px solid #dedfd6;padding:14px 4px;overflow-wrap:anywhere}summary,.row{display:grid;grid-template-columns:2fr 1.3fr 1fr;gap:16px;align-items:center}summary::-webkit-details-marker{display:none}summary:hover{color:#0b7250}summary b:before{content:"＋ ";color:#4d776d}details[open] summary b:before{content:"− "}details[open]{background:#fff}details .row{margin:0 14px;font-size:14px;grid-template-columns:3fr 1fr 2fr}.bar{display:flex;height:14px;overflow:hidden;border-radius:6px;background:#eee;margin:18px 0 10px}.legend{gap:6px 16px;font-size:13px}.legend span:before{content:"";display:inline-block;width:9px;height:9px;background:var(--c);border-radius:50%;margin-right:6px}.top{justify-content:space-between}.note{background:#f3eee1;padding:14px 18px;border-radius:10px;margin:18px 0}footer{padding-top:28px;color:#596966;font-size:13px}code{font-size:11px;overflow-wrap:anywhere}#rows{margin-bottom:18px}
+@media(max-width:760px){.cols{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr;padding:18px}.stats b{font-size:29px}nav{gap:12px}nav button{font-size:13px}.row,summary,details .row{grid-template-columns:1fr;gap:5px}header span{margin:0}header{gap:6px 16px}.filters small{margin:0}.stats span{font-size:12px}}
+</style>
+<header><strong>Sketos Music</strong><span>Vault import preview &nbsp; · &nbsp; Read only</span></header>
+<main><div class="eyebrow" id="date"></div><h1>Your music library</h1><div id="intro"></div>
+<div class="stats" id="stats"></div><div id="check"></div>
+<nav id="tabs" aria-label="Report"></nav>
+<div id="overview"></div>
+<section id="browse" hidden><div class="filters"><input type="search" id="search" aria-label="Search"><select id="filter" aria-label="Filter"></select><small id="count"></small></div><div id="rows"></div><button id="more">Show more</button></section>
+<footer>This local report includes private catalog information. Nothing is sent to music services. File checks cover presence and size. A migration must verify checksums before publishing audio. Storage excludes generated playback copies and Sketos database overhead.</footer>
+</main>
+<script>
+const d=/*CATALOG*/,s=d.summary,$=id=>document.getElementById(id),n=x=>(x||0).toLocaleString("en-US"),g=x=>((x||0)/1073741824).toFixed(2)+" GiB";
+function add(parent,tag,text,cls){const node=document.createElement(tag);if(text!=null)node.textContent=text;if(cls)node.className=cls;parent.append(node);return node}
+$("date").textContent="Catalog snapshot   /   "+new Date(d.asof).toLocaleString();
+$("intro").textContent=n(s.entries)+" active song entries, including "+n(s.linked)+" linked album placements. Keep all active versions until review.";
+for(const [v,k] of [[n(s.albums),"Active albums"],[n(s.files),"Unique audio files"],[g(s.bytes),"Original audio"],[n(s.releases),"Saved MusicBrainz releases"]]){
+ const a=add($("stats"),"div");add(a,"b",v);add(a,"span",k)
+}
+$("check").textContent=n(s.files-(s.file_errors||0))+" of "+n(s.files)+" originals matched the recorded size. Exclude "+n(s.trash)+" trashed entries ("+g(s.trash_bytes)+") and hold "+n(s.errors)+" failed entries for review.";
+const cols=add($("overview"),"div",null,"cols");
+function card(title){const a=add(cols,"article");add(a,"h2",title);return a}
+function chart(a,parts){const bar=add(a,"div",null,"bar"),legend=add(a,"div",null,"legend");for(const [v,k,c] of parts){if(!v)continue;const slice=add(bar,"div");slice.style.background=c;slice.style.flex=v;slice.title=n(v)+" "+k;add(legend,"span",slice.title).style.setProperty("--c",c)}}
+const green="#16755c",gold="#ca8930",gray="#c8d1cd",blue="#4b709a";
+let a=card("AcoustID history");
+chart(a,[[s.hits,"with candidates",green],[s.empty,"no match",gray],[s.inherited,"indirect",blue],[s.uncovered,"unchecked",gold]]);
+add(a,"p",n(s.hits+s.empty)+" files have direct lookup records. A no-match result still represents completed work. Indirect coverage comes from a similar recording.");
+add(a,"small",n(s.fingerprints)+" files have saved Chromaprint data. Compatibility needs validation.");
+a=card("MusicBrainz editions");
+chart(a,[[s.complete,"fully mapped",green],[s.releases-s.complete,"partial",gold],[s.albums-s.releases,"no saved release",gray]]);
+add(a,"p",n(s.mapped)+" of "+n(s.slots)+" release positions link to active tracks on the same album. Unfilled positions can reflect a partial collection.");
+add(a,"small",n(s.stale)+" saved links need review. See Exceptions for the individual tracks.");
+a=card("Duplicate decisions");
+add(a,"p",n(s.reviewed_out)+" trashed tracks were passed over in a saved preference. Leave them in the Vault.");
+add(a,"p",n(s.pending)+" open pairs involve "+n(s.pending_tracks)+" active entries in "+n(s.groups)+" connected groups. Similarity alone does not establish identical audio.");
+add(a,"small","Honor "+n(s["keep-both"])+" active keep-both decisions. No pending versions were subtracted from the storage estimate.");
+a=card("Library details");
+add(a,"p",n(s.revisions)+" song entries have catalog revisions. "+n(s.merged)+" merged tag records reference active winners. "+n(s.homemade)+" active albums are marked homemade.");
+add(a,"p",n(s.art_albums)+" albums have album or track artwork references. "+n(s.art_files)+" distinct artwork paths account for "+(s.art_bytes/1048576).toFixed(1)+" MiB.");
+add(a,"small",Object.entries(d.codecs).sort((a,b)=>b[1]-a[1]).map(([k,v])=>k+" × "+n(v)).join(" · "));
+const sets=["Overview","Albums","Duplicate pairs","Exceptions"],search=$("search"),filter=$("filter"),rows=$("rows");
+let tab=0,limit=40;
+function switchTab(i){
+ tab=i;limit=40;search.value="";filter.replaceChildren();
+ [...$("tabs").children].forEach((b,j)=>b.setAttribute("aria-pressed",j===i));
+ $("overview").hidden=!!tab;$("browse").hidden=!tab;
+ if(!tab)return;
+ search.placeholder=["","Search albums, artists or tracks","Find a track or album","Search exceptions"][i];
+ const choices=[[],["All albums","Fully mapped","Partial release","No saved release","Homemade","Shared audio","No direct lookup"],["All decisions","pending","keep-both","preferred"],["All exceptions",...new Set(d.issues.map(x=>x[0]))]][i];
+ for(const k of choices)filter.add(new Option(k,k));render()
+}
+function render(){
+ const q=search.value.toLowerCase().trim(),f=filter.selectedIndex;
+ const data=[[],d.albums,d.pairs,d.issues][tab];
+ const matched=data.filter(r=>{
+ if(q&&!JSON.stringify(r).toLowerCase().includes(q))return false;
+ if(!f)return true;if(tab!==1)return r[0]===filter.value;
+ return [true,r.release&&r.slots===r.mapped,r.release&&r.slots!==r.mapped,!r.release,r.homemade,r.tracks.some(t=>t[7]),r.tracks.some(t=>["Inherited","Unchecked"].includes(t[5]))][f]
+ });
+ $("count").textContent=n(matched.length)+" of "+n(data.length);$("more").hidden=matched.length<=limit;rows.replaceChildren();
+ for(const r of matched.slice(0,limit)){
+ if(tab===1){
+ const detail=add(rows,"details"),sum=add(detail,"summary");
+ const title=add(sum,"div");add(title,"b",r.title);add(title,"small",[r.artist,r.year].filter(Boolean).join(" · "));
+ add(sum,"span",r.tracks.length+" tracks"+(r.homemade?" · Homemade":""));add(sum,"span",r.release?r.mapped+" / "+r.slots+" mapped":"No saved release");
+ detail.ontoggle=()=>{if(!detail.open||detail.children.length>1)return;
+ if(r.release)add(detail,"code","MusicBrainz release · "+r.release);
+ for(const [disc,num,title,artist,codec,lookup,recording,linked] of r.tracks){
+ const row=add(detail,"div",null,"row"),label=add(row,"div",disc+"."+(num||"–")+"   "+title);
+ add(label,"small",artist);add(row,"span",codec+(linked?" · Linked":""));const state=add(row,"span","AcoustID · "+lookup);
+ if(recording)add(state,"code"," · "+recording)
+ }}
+ }else if(tab===2){
+ const row=add(rows,"div",null,"row");
+ for(const [song,album,codec,size,file] of r.slice(1,3)){const v=add(row,"div",song);add(v,"small",[album,codec,(size/1048576).toFixed(2)+" MiB"].join(" · "));add(v,"small",file)}
+ add(row,"b",r[0]+(r[3]==null?"":" · "+r[3]+"%"))
+ }else{const row=add(rows,"div",null,"row");add(row,"b",r[1]);add(row,"span",r[0]);add(row,"span",r[2])}
+ }
+ if(!matched.length)add(rows,"p","No matches. Try another filter or search.");
+}
+sets.forEach((k,i)=>add($("tabs"),"button",k).onclick=()=>switchTab(i));
+search.oninput=filter.onchange=()=>{limit=40;render()};$("more").onclick=()=>{limit+=40;render()};switchTab(0);
+</script></html>

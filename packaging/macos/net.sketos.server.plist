@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>net.sketos.server</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/sandbox-exec</string>
+        <string>-f</string>
+        <string>/Library/Application Support/Hearth/bin/Core.sb</string>
+        <string>/Library/Application Support/Hearth/bin/hearth-server</string>
+        <string>--mac-service</string>
+        <string>--data</string>
+        <string>/Library/Application Support/Hearth/Data/core</string>
+    </array>
+    <key>UserName</key><string>_hearth</string>
+    <key>GroupName</key><string>_hearth</string>
+    <key>InitGroups</key><false/>
+    <key>Umask</key><integer>63</integer>
+    <key>WorkingDirectory</key><string>/Library/Application Support/Hearth/Data</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key><string>/var/empty</string>
+        <key>TMPDIR</key><string>/Library/Application Support/Hearth/Data</string>
+    </dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ThrottleInterval</key><integer>10</integer>
+    <key>ExitTimeOut</key><integer>30</integer>
+</dict>
+</plist>

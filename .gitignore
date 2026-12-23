@@ -1,0 +1,8 @@
+/target/
+*.sqlite*
+*.key
+*.hearth
+/.hearth/
+.DS_Store
+
+__pycache__/

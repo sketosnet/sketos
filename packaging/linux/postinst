@@ -1,0 +1,54 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+[ "${1-}" = configure ] || exit 0
+base=/var/lib/hearth-deploy
+[ ! -L "$base" ] && [ ! -L /var/lib/hearth ]
+install -d -m 0755 -o root -g root "$base"
+if [ ! -e "$base/service-uid" ]; then
+    if getent passwd hearth >/dev/null || getent group hearth >/dev/null; then
+        echo 'The hearth account/group already exists without a package identity. Refusing to reuse it.' >&2
+        exit 1
+    fi
+    useradd --system --user-group --home-dir /var/lib/hearth --no-create-home --shell /usr/sbin/nologin hearth
+    id -u hearth > "$base/service-uid"
+    id -g hearth > "$base/service-gid"
+fi
+[ ! -L "$base/service-uid" ] && [ ! -L "$base/service-gid" ]
+[ "$(id -u hearth)" = "$(cat "$base/service-uid")" ]
+[ "$(id -g hearth)" = "$(cat "$base/service-gid")" ]
+[ "$(id -u hearth)" != 0 ]
+if [ ! -e /var/lib/hearth ]; then
+    # Only the first installation may create a new household.
+    [ ! -e "$base/initialized" ] || { echo 'Sketos data is missing; restore it instead of reinitializing.' >&2; exit 1; }
+    install -d -m 0700 -o hearth -g hearth /var/lib/hearth
+fi
+[ "$(stat -c %u /var/lib/hearth)" = "$(id -u hearth)" ]
+[ "$(stat -c %a /var/lib/hearth)" = 700 ]
+if [ ! -e "$base/initialized" ]; then
+    [ ! -e /var/lib/hearth/core ] && [ ! -L /var/lib/hearth/core ] || {
+        echo 'Partial or unexpected first installation. Data was retained; inspect it before retrying.' >&2; exit 1;
+    }
+    runuser -u hearth -- /usr/lib/hearth/hearth-server --data /var/lib/hearth/core --init-only
+    touch "$base/initialized"
+fi
+[ -d /var/lib/hearth/core ] && [ ! -L /var/lib/hearth/core ]
+[ -f /var/lib/hearth/core/state.json ] && [ ! -L /var/lib/hearth/core/state.json ]
+install -m 0644 -o root -g root /usr/share/hearth/storage-contract "$base/storage-contract"
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    # Respect an administrator's disabled service after the first installation.
+    if [ ! -e "$base/service-configured" ]; then
+        systemctl enable hearth.service
+        touch "$base/service-configured"
+    fi
+    if systemctl is-enabled --quiet hearth.service; then
+        systemctl restart hearth.service
+        if ! /usr/lib/hearth/check-ready; then
+            systemctl stop hearth.service
+            echo 'Sketos startup failed. Data was retained. Inspect journalctl -u hearth, fix the cause, or install the previous compatible signed release with --rollback.' >&2
+            exit 1
+        fi
+    fi
+fi

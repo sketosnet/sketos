@@ -1,0 +1,14 @@
+[Unit]
+Description=Sketos account request
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/lib/hearth/accounts.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+RuntimeMaxSec=12
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+UMask=0077

@@ -1,0 +1,59 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+[[ $(id -u) != 0 ]] || { echo "Run Sketos as your Mac login, without sudo." >&2; exit 1; }
+base="$HOME/Library/Application Support/Sketos Homebrew"
+legacy="$HOME/Library/Application Support/Hearth Homebrew"
+if [[ -e "$legacy" || -L "$legacy" ]]; then
+    [[ ! -e "$base" && ! -L "$base" ]] || { echo "Two households found. Review both folders before starting." >&2; exit 1; }
+    base="$legacy"
+fi
+core="$base/core"
+programs="@LIBEXEC@"
+port=8790
+[[ ! -L "$base" && ! -L "$core" ]] || { echo "Refusing a linked Sketos directory." >&2; exit 1; }
+valid_store() {
+    [[ -f "$core/instance" && -f "$core/state.json" && -O "$core" && -O "$base" ]] &&
+    { cmp -s "$base/storage-contract" "$programs/storage-contract" ||
+      { [[ "$base" == "$legacy" ]] && cmp -s "$base/storage-contract" "$programs/legacy-storage-contract"; }; }
+}
+running() {
+    local pid
+    [[ -f "$base/service.pid" ]] || return 1
+    pid=$(cat "$base/service.pid")
+    [[ $pid =~ ^[0-9]+$ ]] && /usr/sbin/lsof -nP -a -p "$pid" -c hearth-server -iTCP@127.0.0.1:$port -sTCP:LISTEN -t >/dev/null 2>&1
+}
+case "${1:-}" in
+setup)
+    if ! running && /usr/bin/nc -z 127.0.0.1 "$port" 2>/dev/null; then
+        echo "Port $port is in use. Close the other server before setup." >&2
+        exit 1
+    fi
+    if [[ ! -e "$base" ]]; then
+        mkdir -p "$HOME/Library/Application Support"
+        mkdir -m 700 "$base"
+        "$programs/hearth-server" --data "$core" --init-only
+        cp "$programs/storage-contract" "$base/"
+    fi
+    valid_store || { echo "Existing household needs review. No data replaced." >&2; exit 1; }
+    if ! running; then
+        brew services start sketosnet/tap/sketos
+    fi
+    for n in {1..60}; do
+        if running && /usr/bin/curl --noproxy '*' -fsS --max-time 2 "http://127.0.0.1:$port/" >/dev/null 2>&1; then
+            exec /usr/bin/open "$programs/Sketos.app"
+        fi
+        sleep 1
+    done
+    echo "Sketos did not start. Check brew services info sketos." >&2
+    exit 1 ;;
+serve)
+    valid_store || { echo "Run sketos setup or review storage compatibility." >&2; exit 1; }
+    export PATH="$(dirname "$(dirname "$(dirname "$programs")")")/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    echo "$$" > "$base/service.pid"
+    exec "$programs/hearth-server" --data "$core" --port "$port" ;;
+open)
+    running || { echo "Run sketos setup first." >&2; exit 1; }
+    exec /usr/bin/open "$programs/Sketos.app" ;;
+*) echo "Usage: sketos setup | open" >&2; exit 2 ;;
+esac

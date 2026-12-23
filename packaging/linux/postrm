@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+case "${1-}" in
+    remove|purge)
+        if [ -d /run/systemd/system ]; then
+            systemctl disable hearth.service || true
+            systemctl daemon-reload
+        fi
+        rm -f /var/lib/hearth-deploy/service-configured
+        # Never remove the service identity, household, backups, signing trust,
+        # or deployment contract, including on purge.
+        ;;
+    abort-install|abort-upgrade)
+        if [ -d /run/systemd/system ] && systemctl is-enabled --quiet hearth.service; then
+            systemctl start hearth.service
+        fi
+        ;;
+esac

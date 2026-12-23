@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Sketos Core</title>
+<link href="/style.css" rel="stylesheet">
+<script src="/controls.js" defer></script>
+<script src="/monitor.js" defer></script>
+<script src="/music.js?v=spaces1" defer></script>
+<script src="/audiobooks.js" defer></script>
+<script src="/apps.js?v=spaces1" defer></script>
+<script src="/account.js?v=spaces1" defer></script>
+<script src="/admin.js?v=spaces1" defer></script>
+</head>
+<body>
+<main id="welcome" hidden>
+  <section class="signin">
+    <div class="emblem" data-icon="home" aria-hidden="true"></div>
+    <div id="entry"></div>
+    <footer>Sketos</footer>
+  </section>
+</main>
+<div id="console" hidden>
+  <header class="topbar">
+    <div class="top-inner">
+      <div id="app-switcher">
+        <button id="app-toggle" aria-label="Open apps" aria-expanded="false" aria-controls="app-picker"><span aria-hidden="true"></span></button>
+        <div id="app-picker" hidden></div>
+      </div>
+      <a class="brand" href="/" data-route="Apps">Sketos</a>
+      <button id="server-activity" class="text" data-route="Activity" aria-label="Server activity" title="Server activity" hidden><i data-icon="activity"></i><span>Activity</span></button>
+      <button id="account" aria-label="My account" aria-expanded="false" aria-controls="account-popover"><span id="avatar"></span><span id="username"></span></button>
+    </div>
+    <section id="account-popover" aria-label="My account" hidden></section>
+  </header>
+  <div class="shell">
+    <nav id="rail" aria-label="Navigation"></nav>
+    <main class="workspace">
+      <button id="manage-menu" class="text" aria-haspopup="dialog"><i data-icon="menu"></i>Menu</button>
+      <div class="headline"><h1 id="title" tabindex="-1"></h1><div id="actions"></div></div>
+      <div id="view"></div>
+    </main>
+  </div>
+</div>
+<dialog id="dialog" aria-labelledby="modal-title">
+  <div class="dialog-tools"><button class="icon" id="close" aria-label="Close"><i data-icon="x"></i></button></div>
+  <div id="panel"></div><p id="error" role="alert"></p>
+</dialog>
+<dialog id="appearance" aria-labelledby="appearance-title"></dialog>
+<div id="toast" role="status" hidden></div>
+<noscript>Enable JavaScript to use Sketos.</noscript>
+</body></html>
