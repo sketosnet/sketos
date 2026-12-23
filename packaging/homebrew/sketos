@@ -21,7 +21,8 @@ running() {
     local pid
     [[ -f "$base/service.pid" ]] || return 1
     pid=$(cat "$base/service.pid")
-    [[ $pid =~ ^[0-9]+$ ]] && /usr/sbin/lsof -nP -a -p "$pid" -c hearth-server -iTCP@127.0.0.1:$port -sTCP:LISTEN -t >/dev/null 2>&1
+    [[ $pid =~ ^[0-9]+$ ]] && /usr/sbin/lsof -nP -a -p "$pid" -c hearth-server -iTCP@127.0.0.1:$port -sTCP:LISTEN -t >/dev/null 2>&1 &&
+        /usr/sbin/lsof -nP -a -p "$pid" -d txt -t "$programs/hearth-server" >/dev/null 2>&1
 }
 case "${1:-}" in
 setup)
@@ -49,6 +50,10 @@ setup)
     exit 1 ;;
 serve)
     valid_store || { echo "Run sketos setup or review storage compatibility." >&2; exit 1; }
+    if /usr/bin/nc -z 127.0.0.1 "$port" 2>/dev/null; then
+        echo "Port $port is in use. Stop the other server before starting Sketos." >&2
+        exit 1
+    fi
     export PATH="$(dirname "$(dirname "$(dirname "$programs")")")/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     echo "$$" > "$base/service.pid"
     exec "$programs/hearth-server" --data "$core" --port "$port" ;;
