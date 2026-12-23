@@ -1582,7 +1582,7 @@ function updates() {
   const section=block("Sketos Core "+state.version);
   line(section,info?info.channel+" channel":"Development build",info?info.commit:"Started directly from the source checkout.");
   if(info?.channel==="Homebrew"){
-    section.append(el("p","","This server runs while your Mac account is signed in. Back up ~/Library/Application Support/Sketos Homebrew (Hearth Homebrew on older installations) before updating. Quit the menu app, run brew update, brew services stop sketos, brew upgrade sketosnet/tap/sketos, then sketos setup."));
+    section.append(el("p","","This server runs while your Mac account is signed in. Back up ~/Library/Application Support/Sketos Homebrew (Hearth Homebrew on older installations) before updating. Choose Release Channel in the menu bar, check for updates and copy the upgrade command. Quit the menu app before running it in Terminal."));
     return;
   }
   if(info?.channel==="Mac app"){

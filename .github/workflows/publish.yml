@@ -1,0 +1,55 @@
+name: Publish tested packages
+on:
+  workflow_run:
+    workflows: [Build Sketos]
+    types: [completed]
+    branches: [main, develop]
+  schedule:
+    - cron: '31 4 * * 2,5'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: sketos-publisher
+jobs:
+  publish:
+    if: >-
+      github.repository == 'sketosnet/sketos' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: apt-release
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y apt-utils dpkg-dev
+      - name: Select completed builds of the current branch tips
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash packaging/linux/collect.sh
+      - name: Sign metadata using only the release environment
+        env:
+          SIGNING_KEY: ${{ secrets.SKETOS_APT_KEY }}
+        run: bash packaging/linux/sign.sh
+      - name: Publish repository and matching channel tags atomically
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/site"
+          git config user.name "Sketos releases"
+          git config user.email "sketosnet@users.noreply.github.com"
+          git add -A
+          git commit -m 'Refresh signed Sketos packages'
+          refs=(HEAD:refs/heads/apt)
+          while read -r sha tag; do
+            git fetch --no-tags origin "$sha"
+            refs+=("$sha:refs/tags/$tag")
+          done < "$RUNNER_TEMP/tags"
+          gh auth setup-git
+          git push --atomic origin "${refs[@]}"

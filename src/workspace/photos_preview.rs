@@ -174,15 +174,22 @@ fn heif(original: &File) -> Result<bool> {
 fn primary_image(original: File) -> Result<File> {
     let dir = tempfile::tempdir()?;
     let output = dir.path().join("still.jpg");
-    let mut child = crate::workspace::media_command("heif-dec")
-        .args(["-q", "95", "/dev/fd/0"])
-        .arg(&output)
-        .current_dir(dir.path())
-        .stdin(Stdio::from(original))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("Install libheif-examples to decode HEIC")?;
+    // Ubuntu 24.04 packages the same decoder under its earlier name.
+    // Never retry a rejected file with a second decoder.
+    let spawn = |program: &str| -> std::io::Result<std::process::Child> {
+        crate::workspace::media_command(program)
+            .args(["-q", "95", "/dev/fd/0"])
+            .arg(&output)
+            .current_dir(dir.path())
+            .stdin(Stdio::from(original.try_clone()?))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    };
+    let mut child = match spawn("heif-dec") {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => spawn("heif-convert"),
+        result => result,
+    }.context("Install libheif-examples to decode HEIC")?;
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
