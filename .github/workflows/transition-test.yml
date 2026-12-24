@@ -14,21 +14,13 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - name: Fetch the reviewed x86-64 build and create an isolated test repository
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify the reviewed x86-64 package from the public Dev channel
         run: |
           set -euo pipefail
-          gh run download 51637110960 -n deb-X64 -D "$RUNNER_TEMP/debs"
-          echo "afc9e3732efe5b0e701951cb6a8db707517f4a8bed4ea0e6eb28e943ab444e8a  $RUNNER_TEMP/debs/sketos_0.9.0~dev.20-1_amd64.deb" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/debs"
+          name=sketos_0.9.0~dev.20-1_amd64.deb
+          curl --retry 3 -fsSLo "$RUNNER_TEMP/debs/$name" "https://raw.githubusercontent.com/sketosnet/sketos/apt/dev/pool/main/$name"
+          echo "afc9e3732efe5b0e701951cb6a8db707517f4a8bed4ea0e6eb28e943ab444e8a  $RUNNER_TEMP/debs/$name" | sha256sum -c -
           sudo apt-get update
-          sudo apt-get install -y apt-utils dpkg-dev
-          export GNUPGHOME="$RUNNER_TEMP/fixture-signing"
-          mkdir -m 700 "$GNUPGHOME"
-          gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key 'CI fixture <test@example.invalid>' ed25519 sign 1d
-          key=$(gpg --batch --with-colons --list-keys test@example.invalid | awk -F: '$1=="fpr" {print $10; exit}')
-          bash packaging/linux/publish-repository.sh "$RUNNER_TEMP/debs" "$RUNNER_TEMP/signed" "$key" dev
-          sudo cp -R "$RUNNER_TEMP/signed" /var/tmp/sketos-fixture
-          sudo chmod -R a+rX /var/tmp/sketos-fixture
       - name: Migrate a synthetic development household
         run: bash tests/debian-handoff/fixture.sh "$RUNNER_TEMP"/debs/*.deb tests/debian-handoff/migration.py

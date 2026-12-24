@@ -12,7 +12,7 @@ VERSION = '0.9.0~dev.20-1'
 PACKAGE_SHA = 'afc9e3732efe5b0e701951cb6a8db707517f4a8bed4ea0e6eb28e943ab444e8a'
 OLD = '67c73bcc8d9f559000528026bf552d28ade0a9dcb223d5185225f42abd570229'
 NEW = '4bf68ea5be71adce4d2638679fc2e8bb3fc79022b01c8a31eb9f334594a9b4a8'
-KEY = Path('/var/tmp/sketos-fixture/sketos-archive-keyring.gpg').read_bytes()
+KEY = base64.b64decode('mDMEayxObhYJKwYBBAHaRw8BAQdAakV1dx2+kce4O+DjwHFllUeWU9RQLWEZJJieg1mX0CK0N1NrZXRvcyBBUFQgUmVsZWFzZSA8c2tldG9zbmV0QHVzZXJzLm5vcmVwbHkuZ2l0aHViLmNvbT6IrwQTFgoAVxYhBEZY4qZQHD+IkqWxEBzFfq+3b2NIBQJrLE5uGxSAAAAAAAQADm1hbnUyLDIuNSsxLjEyLDAsMwIbAwULCQgHAgIiAgYVCgkICwIEFgIDAQIeBwIXgAAKCRAcxX6vt29jSIVcAQDlFqsAcQWMCVTyO7V/uacwfeYtA6ymaE08xH1b1RQ0IQEAwwzZVjnmXOXo7GHqKrZPzxZAE1vsi9TDpT61PEZbegU=')
 DATA = Path('/var/lib/hearth')
 STATE = Path('/var/lib/hearth-deploy')
 DEV = Path('/opt/hearth-development')
@@ -23,7 +23,7 @@ REMOVE = [UNITS/'50-development.conf', Path('/usr/local/sbin/hearth-dev-restart'
 SOURCES = Path('/etc/apt/sources.list.d/sketos.sources')
 KEYFILE = Path('/etc/apt/keyrings/sketos-archive-keyring.gpg')
 SOURCE = f"""Types: deb
-URIs: file:/var/tmp/sketos-fixture
+URIs: https://raw.githubusercontent.com/sketosnet/sketos/apt/dev
 Suites: dev
 Components: main
 Architectures: amd64
