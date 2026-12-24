@@ -6,7 +6,7 @@ import base64, hashlib, json, os, pwd, shutil, stat, subprocess, sys, tempfile, 
 from pathlib import Path
 
 LEGACY_BINARY = 'fixture-only'
-LIBRARY = Path('/mnt/vault/TestLibrary')
+LIBRARY = Path('/var/lib/test-vault/TestLibrary')
 IS_NAS = False
 VERSION = '0.9.0~dev.20-1'
 PACKAGE_SHA = 'afc9e3732efe5b0e701951cb6a8db707517f4a8bed4ea0e6eb28e943ab444e8a'
@@ -38,7 +38,8 @@ def guard(condition, why):
     if not condition:
         raise RuntimeError(why)
 def run(*cmd, **kwargs):
-    return subprocess.run(list(map(str,cmd)),check=True,**kwargs)
+    kwargs.setdefault('check',True)
+    return subprocess.run(list(map(str,cmd)),**kwargs)
 def read(*cmd):
     return run(*cmd,stdout=subprocess.PIPE,text=True).stdout.strip()
 def digest(path):
@@ -48,7 +49,8 @@ def service(field):
     return read('systemctl','show','hearth.service','--property='+field,'--value')
 def regular(path):
     s = path.lstat()
-    guard(stat.S_ISREG(s.st_mode) and s.st_uid==0 and not s.st_mode & 0o022, 'Check owner and mode of '+str(path))
+    allowed=0o002 if path==UNITS/'vault.conf' and s.st_gid==0 else 0o022
+    guard(stat.S_ISREG(s.st_mode) and s.st_uid==0 and not s.st_mode & allowed, 'Check owner and mode of '+str(path))
 def secure_folder(path):
     for component in [path,*path.parents]:
         s=component.lstat()
@@ -70,7 +72,7 @@ def check_service(expected):
     guard(service('ActiveState')=='active','Service not active')
 def check_library():
     if IS_NAS:
-        guard(read('findmnt','-n','-o','FSTYPE','-T',LIBRARY) in ('cifs','smb3','nfs','nfs4'),'Network mount missing')
+        guard(bool(set(read('findmnt','-n','-o','FSTYPE','-T',LIBRARY).split()) & {'cifs','smb3','nfs','nfs4'}),'Network mount missing')
     for flag in ('-d','-r','-w'):
         run('runuser','-u','hearth','--','test',flag,LIBRARY)
 def preflight():
@@ -92,6 +94,10 @@ def preflight():
     for name in ('instance','state.json'):
         p=DATA/'core'/name
         guard(p.is_file() and not p.is_symlink() and p.stat().st_size>0,'Missing household '+name)
+    guard(not os.path.lexists(DATA/'core/storage-location.json'),'Separate metadata storage requires a dedicated backup')
+    guard(not (DATA/'core/Meta').is_symlink() and not (DATA/'core/Meta/hearth.sqlite').is_symlink(),'Linked metadata requires review')
+    if IS_NAS:
+        guard((DATA/'core/Meta/hearth.sqlite').is_file(),'Expected local library database')
     for p in REMOVE[:3]:
         guard('# Hearth development workflow; managed by dev-setup.py' in p.read_text(),'Unmanaged development file '+str(p))
     guard(set(service('DropInPaths').split())=={str(REMOVE[0]),str(UNITS/'vault.conf')},'Unexpected service overrides')
@@ -108,7 +114,9 @@ def preflight():
     guard(shutil.disk_usage('/var').free>total*3+4*1024**3,'Insufficient free space for backup and rehearsal')
     print('Checked package, running build, identity, household, space, port and mount.',flush=True)
 def prepare(folder):
-    KEYFILE.parent.mkdir(exist_ok=True,mode=0o755)
+    if not KEYFILE.parent.exists():
+        KEYFILE.parent.mkdir()
+        KEYFILE.parent.chmod(0o755)
     for path,data in [(KEYFILE,KEY),(SOURCES,SOURCE)]:
         if path.exists() or path.is_symlink():
             regular(path)
@@ -141,6 +149,17 @@ from pathlib import Path
 folder=Path(sys.argv[1])
 core=folder/'household/core'
 before=(core/'instance').read_bytes()
+db=core/'Meta/hearth.sqlite'
+if db.exists():
+    import sqlite3
+    con=sqlite3.connect(db.as_uri()+'?mode=ro',uri=True)
+    con.execute('pragma trusted_schema=OFF')
+    if con.execute('pragma quick_check').fetchall()!=[('ok',)]: raise SystemExit('Copy failed database check.')
+    if con.execute('pragma user_version').fetchone()!=(1,): raise SystemExit('Unexpected data version.')
+    if con.execute("select value from settings where key='instance'").fetchone()!=(before.decode().strip(),): raise SystemExit('Database instance mismatch.')
+    con.close()
+    print('Library integrity, schema and household ID verified.',flush=True)
+elif (core/'workspace-created').exists():raise SystemExit('Missing Library database.')
 proc=subprocess.Popen([str(folder/'hearth-server'),'--data',str(core),'--port','18791'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 try:
     for _ in range(120):
@@ -174,7 +193,7 @@ def probe(folder):
             '-p','PrivateNetwork=yes','-p','PrivateDevices=yes','-p','ProtectHome=yes',
             '-p','PrivateTmp=yes','-p','ProtectSystem=strict','-p','NoNewPrivileges=yes',
             '-p','RestrictAddressFamilies=AF_INET AF_INET6','-p','InaccessiblePaths=/mnt -/media /var/lib/hearth /opt/hearth-development',
-            '-p','ReadWritePaths='+str(work/'household'),'-p','UMask=0077','-p','RuntimeMaxSec=220',
+            '-p','ReadWritePaths='+str(work/'household'),'-p','UMask=0077','-p','RuntimeMaxSec=1800',
             '/usr/bin/python3','-I','-c',PROBE,work)
     print('Isolated startup and shutdown passed. Original household is still untouched.',flush=True)
 def snapshot(folder):
@@ -219,14 +238,15 @@ def transition(folder,package,old):
         print('SUCCESS. Sketos Dev 20 is running on the original household at port 8790.',flush=True)
     except BaseException:
         print('The transition stopped. Checking recovery.',flush=True)
-        if (folder/UNITS.name/REMOVE[0].name).exists() and not REMOVE[0].exists():
-            restore_units(folder)
         if changed:
             # Never overwrite household writes or run an old package against
             # a newly opened database. Stop and retain both copies for review.
             run('systemctl','stop','hearth.service',check=False)
+            run('systemctl','disable','hearth.service',check=False)
             print('Keep the service stopped. The original offline copy, deployment state, configuration and rollback .deb are in',folder,flush=True)
             raise
+        if not REMOVE[0].exists():
+            restore_units(folder)
         run('systemctl','start','hearth.service')
         check_service(DEV/'server-current/hearth-server')
         print('No package switch was made. Original service is running.',flush=True)

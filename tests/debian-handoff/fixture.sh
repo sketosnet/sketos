@@ -14,7 +14,7 @@ dropins=/etc/systemd/system/hearth.service.d
 helper=/usr/local/sbin/hearth-dev-restart
 policy=/etc/hearth/development.json
 sudoers=/etc/sudoers.d/hearth-development
-library=/mnt/vault/TestLibrary
+library=/var/lib/test-vault/TestLibrary
 core=/var/lib/hearth/core
 for name in hearth sketos; do
     if dpkg-query -W "$name" >/dev/null 2>&1 || getent passwd "$name" >/dev/null || getent group "$name" >/dev/null; then
@@ -22,7 +22,7 @@ for name in hearth sketos; do
         exit 1
     fi
 done
-for path in /var/lib/hearth /var/lib/hearth-deploy /etc/hearth /usr/lib/hearth /mnt/vault "$dev" "$dropins" "$helper" "$sudoers"; do
+for path in /var/lib/hearth /var/lib/hearth-deploy /etc/hearth /usr/lib/hearth /var/lib/test-vault "$dev" "$dropins" "$helper" "$sudoers"; do
     [[ ! -e $path && ! -L $path ]]
 done
 if systemctl cat hearth.service >/dev/null 2>&1; then exit 1; fi
@@ -47,14 +47,24 @@ instance=$(sudo cat "$core/instance")
 uid=$(id -u hearth)
 printf '%s\n' retained | sudo -u hearth tee "$core/fixture.txt" >/dev/null
 
+sudo /usr/bin/python3 -I - <<'CLAIM'
+import urllib.request,json,secrets
+from pathlib import Path
+url,token=Path('/var/lib/hearth/core/setup-link').read_text().strip().split('#')
+def api(action,body,key):
+    req=urllib.request.Request(url+'api/'+action,json.dumps(body).encode(),{'Origin':url.rstrip('/'),'Content-Type':'application/json','Authorization':'Bearer '+key})
+    return json.load(urllib.request.urlopen(req,timeout=10))
+owner=api('claim',dict(name='Fixture',user='owner',password=secrets.token_hex(16)),token)
+api('set-app',dict(app='photos',enabled=True),owner['token'])
+CLAIM
 sudo sed -i 's/^HEARTH_PORT=.*/HEARTH_PORT=8790/' /etc/hearth/service.conf
-sudo install -d -m 0755 "$dropins" /mnt/vault
+sudo install -d -m 0755 "$dropins" /var/lib/test-vault
 sudo install -d -m 0700 -o hearth -g hearth "$library"
 cat > "$work/vault.conf" <<'EOF'
 [Unit]
-RequiresMountsFor=/mnt/vault/TestLibrary
+RequiresMountsFor=/var/lib/test-vault/TestLibrary
 [Service]
-ReadWritePaths=/mnt/vault/TestLibrary
+ReadWritePaths=/var/lib/test-vault/TestLibrary
 EOF
 sudo install -m 0644 "$work/vault.conf" "$dropins/vault.conf"
 binary=$(sha256sum /usr/lib/hearth/hearth-server | cut -d' ' -f1)
@@ -84,7 +94,7 @@ printf '%s\n' "$marker" '# No grants.' > "$work/sudoers"
 sudo install -m 0440 "$work/sudoers" "$sudoers"
 printf '%s\n' '{"checkout":"/home/fixture/hearth-dev","user":"fixture"}' | sudo tee "$policy" >/dev/null
 sudo systemctl daemon-reload
-sudo systemctl restart hearth.service
+sudo systemctl restart hearth.service || { sudo journalctl -u hearth.service --no-pager -n 12; exit 1; }
 sudo /usr/lib/hearth/check-ready
 pid=$(systemctl show -p MainPID --value hearth.service)
 [[ $(sudo readlink "/proc/$pid/exe") == "$dev/servers/$binary/hearth-server" ]]
@@ -96,7 +106,7 @@ import re, sys
 text = Path(sys.argv[1]).read_text()
 for name, value in {
     "LEGACY_BINARY": repr(sys.argv[3]),
-    "LIBRARY": "Path('/mnt/vault/TestLibrary')",
+    "LIBRARY": "Path('/var/lib/test-vault/TestLibrary')",
     "IS_NAS": "False",
 }.items():
     text, count = re.subn(rf"^{name} = .+$", f"{name} = {value}", text, flags=re.MULTILINE)
