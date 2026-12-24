@@ -1,0 +1,38 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA256
+
+Architectures: amd64 arm64
+Codename: stable
+Components: main
+Date: Thu, 24 Dec 2026 18:23:21 +0000
+Valid-Until: Thu, 07 Jan 2027 18:23:21 +0000
+Label: Sketos
+Origin: Sketos
+Suite: stable
+MD5Sum:
+ 79e81414337e1572569caf281585c909              766 main/binary-amd64/Packages
+ f7198b757b47ab577468aa91f0c260dd              530 main/binary-amd64/Packages.gz
+ b6cbc0442792da7faa244d39741d5140              766 main/binary-arm64/Packages
+ bef14da21721d43d1f64931b39513edd              528 main/binary-arm64/Packages.gz
+SHA1:
+ bf591430b8531c71dd7713dbee86a7aa3dff6630              766 main/binary-amd64/Packages
+ a2772603f6703e2a30d52cd44432d2476fde75f4              530 main/binary-amd64/Packages.gz
+ 052356ec74f129429ac6fe7c4713521f0f040b35              766 main/binary-arm64/Packages
+ b887c47c80b5b9c464e2812fabc5056b571edeff              528 main/binary-arm64/Packages.gz
+SHA256:
+ 9e00b9e6d01010f63220011edc08d599d78e9e75e6e33b61d0e509cf5a16565f              766 main/binary-amd64/Packages
+ 00ee984a85298218b68a9ebf1edbde52afaacb6948bf6d4124aa0662cfd5b6da              530 main/binary-amd64/Packages.gz
+ ad9eba36e56c81605ff2264338f7d3057308de59dd10ee7c7845c1d76f5509a3              766 main/binary-arm64/Packages
+ e277697c2114c535458650397ab25691a19ae4784401157f35f0dd6869f0b9db              528 main/binary-arm64/Packages.gz
+SHA512:
+ 02eb61d72214afb09ce0f2aa36acbab56dec77cdc24a258894a48c7afcc86df13dd2cb2688850d20a6dbd56397ad16aabba376fff517078af27113b4c27cc83b              766 main/binary-amd64/Packages
+ fb27b85f72c673faed5e2561eb53aa600e130ec1f6002e4b5fc8b8377e4c263ac5d7f12efa0c5605af91cb215ff93475a429e77cffba4e9f38d886bd7321d82d              530 main/binary-amd64/Packages.gz
+ 767e31b2ae9aaae3f09ae80aa0dae4892eecfa2656633237b63b7a9f73b20eca745cadc55b427b001fa4bd9b3aaa9d62bed0c8310778caae8db12933faf4322b              766 main/binary-arm64/Packages
+ 0e1e49bb087f25e5f29d440ebf2c81be513f71c1e6dc03c8dfc0e1dcd2fba5970df0e5056a25e01d8da71a515a60d9e0304446ef4e73249754338ff7887aa749              528 main/binary-arm64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYIAB0WIQRGWOKmUBw/iJKlsRAcxX6vt29jSAUCay1jGQAKCRAcxX6vt29j
+SGN8AQC+afMm1m5EVvJlR2bcTKjWpz2AuqK/Kn6O6Qfr0zG5YQD8CHk2WA31hlz8
+XLPWTUs9WIRnwvC7BsEE394qF2Q4UAE=
+=vqS0
+-----END PGP SIGNATURE-----

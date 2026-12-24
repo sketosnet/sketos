@@ -1,0 +1,18 @@
+Package: sketos
+Version: 0.9.0~preview.4-1
+Architecture: arm64
+Maintainer: Sketos maintainers <sketosnet@users.noreply.github.com>
+Depends: libc6 (>= 2.39), libgcc-s1 (>= 4.2), passwd, util-linux, python3, gpgv, apt, systemd, ffmpeg, libimage-exiftool-perl, libheif-examples, libheif-plugin-libde265
+Suggests: python3-pampy
+Conflicts: hearth
+Filename: pool/main/sketos_0.9.0~preview.4-1_arm64.deb
+Size: 7287836
+MD5sum: db208c34dbf35e9e86729f071a3d443d
+SHA1: 43ac75a8f51d73c35f0bc0ba3de9c9dd7b8ee1bf
+SHA256: eb155b377b49ae1c49256a5a699dc75cf2230ebd330eab3d969225594ddc6450
+Section: net
+Priority: optional
+Homepage: https://github.com/sketosnet/sketos
+Description: Sketos household server
+ Release binaries with a private systemd service and explicit signed updates.
+
