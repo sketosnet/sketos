@@ -66,7 +66,7 @@ RequiresMountsFor=/var/lib/test-vault/TestLibrary
 [Service]
 ReadWritePaths=/var/lib/test-vault/TestLibrary
 EOF
-sudo install -m 0644 "$work/vault.conf" "$dropins/vault.conf"
+sudo install -m 0664 "$work/vault.conf" "$dropins/vault.conf"
 binary=$(sha256sum /usr/lib/hearth/hearth-server | cut -d' ' -f1)
 printf '%s\n' '// Synthetic UI fixture' > "$work/admin.js"
 web=$(sha256sum "$work/admin.js" | cut -d' ' -f1)
@@ -114,7 +114,25 @@ for name, value in {
         raise SystemExit(f"Unexpected migration constant {name}")
 Path(sys.argv[2]).write_text(text)
 PY
-sudo /usr/bin/python3 -I "$work/migration.py" --apply
+# Force a rehearsal-only failure after backup. The original service and
+# credentials must still be in place and serving the original household.
+sed 's/^        probe(folder)$/        raise RuntimeError("fixture probe failure")/' "$work/migration.py" > "$work/negative.py"
+grep -q "fixture probe failure" "$work/negative.py"
+if sudo /usr/bin/python3 -I "$work/negative.py" --apply > "$work/negative.log" 2>&1; then
+    echo 'Fault injection should have failed.' >&2
+    exit 1
+fi
+grep -F 'No package switch was made. Original service is running.' "$work/negative.log" || { tail -40 "$work/negative.log"; exit 1; }
+sudo /usr/lib/hearth/check-ready
+[[ $(sudo cat "$core/instance") == "$instance" ]]
+[[ $(sudo cat /var/lib/hearth-deploy/storage-contract) == "$old" ]]
+sudo test -f "$dropins/50-development.conf"
+sudo test -f "$helper"
+sudo install -d -m 0700 /run/sketos-handoff-test
+sudo install -m 0600 "$work/migration.py" /run/sketos-handoff-test/migration.py
+sudo systemd-run --unit=sketos-handoff-test --wait --collect --property=UMask=0077 --property=StandardOutput=journal --property=StandardError=journal /usr/bin/python3 -I /run/sketos-handoff-test/migration.py --apply || { sudo journalctl --no-pager -u sketos-handoff-test -n 40 -o cat; exit 1; }
+sudo journalctl --no-pager -u sketos-handoff-test -n 8 -o cat
+curl --noproxy '*' --max-time 10 -fsS http://127.0.0.1:8790/admin.js | grep -F 'status==="Running"&&c.estimates' >/dev/null
 sudo /usr/lib/hearth/check-ready
 systemctl is-active --quiet hearth.service
 systemctl is-enabled --quiet hearth.service
