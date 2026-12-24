@@ -31,6 +31,27 @@ struct Layer {
     parent: String,
     mount: Option<String>,
     uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    space: Option<Space>,
+}
+
+#[derive(Debug, Serialize)]
+struct Space {
+    capacity: u64,
+    available: u64,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn layer_space(node: &Value) -> Option<Space> {
+    fn bytes(v: &Value) -> Option<u64> {
+        v.as_u64().or_else(|| v.as_str()?.parse().ok())
+    }
+    let capacity = bytes(&node["fssize"])?;
+    let available = bytes(&node["fsavail"])?;
+    (capacity > 0 && available <= capacity).then_some(Space {
+        capacity,
+        available,
+    })
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -180,6 +201,7 @@ fn linux_layers(parent: &str, v: &Value, out: &mut Vec<Layer>) {
             size: c["size"].as_u64(),
             parent: parent.into(),
             mount: string(c, "mountpoint"),
+            space: layer_space(c),
             uuid: string(c, "uuid"),
         });
         linux_layers(&name, c, out);
@@ -210,6 +232,7 @@ fn enrich_linux(ds: &mut [Device], data: &Value) {
                     size: Some(d.size),
                     parent: d.name.clone(),
                     mount: string(node, "mountpoint"),
+                    space: layer_space(node),
                     uuid: string(node, "uuid"),
                 });
             }
@@ -248,6 +271,7 @@ pub(super) fn mac_partitions(data: &plist::Value) -> Details {
                 .unwrap_or("")
                 .into(),
             mount: get("MountPoint"),
+            space: None,
             uuid: get("VolumeUUID"),
         });
     }
@@ -274,6 +298,7 @@ fn apfs(ds: &mut [Device], data: &Value) {
                     size: c["CapacityCeiling"].as_u64(),
                     parent: base.clone(),
                     mount: None,
+                    space: None,
                     uuid: None,
                 });
                 for v in c["Volumes"].as_array().into_iter().flatten() {
@@ -287,6 +312,7 @@ fn apfs(ds: &mut [Device], data: &Value) {
                         size: None,
                         parent: container.clone(),
                         mount: string(v, "MountPoint"),
+                        space: None,
                         uuid: string(v, "VolumeUUID"),
                     });
                 }
@@ -347,7 +373,7 @@ pub(super) fn scan(
                 "--bytes",
                 "--tree",
                 "--output",
-                "NAME,TYPE,SIZE,MODEL,SERIAL,WWN,TRAN,FSTYPE,UUID,MOUNTPOINT",
+                "NAME,TYPE,SIZE,MODEL,SERIAL,WWN,TRAN,FSTYPE,UUID,MOUNTPOINT,FSSIZE,FSAVAIL",
             ],
             end,
         )
@@ -538,12 +564,18 @@ mod tests {
         let mut ds = [drive("sda", "")];
         enrich_linux(
             &mut ds,
-            &json!({"blockdevices":[{"name":"sda","type":"disk","size":4096,"serial":"unique","tran":"usb","children":[{"name":"sda1","type":"part","mountpoint":"/media/test","fstype":"exfat"}]}]}),
+            &json!({"blockdevices":[{"name":"sda","type":"disk","size":4096,"serial":"unique","tran":"usb","children":[{"name":"sda1","type":"part","mountpoint":"/media/test","fstype":"exfat","fssize":"4000","fsavail":1250}]}]}),
         );
         assert_eq!(
             ds[0].details.layers[0].mount.as_deref(),
             Some("/media/test")
         );
+        assert_eq!(
+            ds[0].details.layers[0].space.as_ref().unwrap().available,
+            1250
+        );
+        assert!(layer_space(&json!({"size":50,"fsavail":30})).is_none());
+        assert!(layer_space(&json!({"fssize":40,"fsavail":41})).is_none());
         apfs(
             &mut ds,
             &json!({"Containers":[{"ContainerReference":"disk8","PhysicalStores":[{"DeviceIdentifier":"sda1"}],"Volumes":[{"DeviceIdentifier":"disk8s1","Name":"Archive"}]}]}),

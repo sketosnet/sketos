@@ -124,8 +124,16 @@ pub fn discover(root: &Path, instance: &[u8]) -> Value {
         mount.selectable = selectable_mount(&mount.path, mount.readonly);
         mount.analytics = mount.network || selectable_mount(&mount.path, false);
     }
-    for mount in mounts.iter_mut().filter(|mount| mount.network) {
-        if let Some((capacity, available)) = network_capacity(&mount.path) {
+    for mount in &mut mounts {
+        let external = matches!(
+            mount.fs.as_str(),
+            "fuse" | "fuse.apfs" | "fuse.apfs-fuse" | "apfs" | "fuseblk"
+        );
+        let missing =
+            !matches!((mount.capacity, mount.available), (Some(t), Some(f)) if t > 0 && f <= t);
+        if (mount.network || (external && missing))
+            && let Some((capacity, available)) = reported_capacity(&mount.path)
+        {
             mount.capacity = Some(capacity);
             mount.available = Some(available);
         }
@@ -144,11 +152,18 @@ pub fn discover(root: &Path, instance: &[u8]) -> Value {
     json!({"at":at,"computer":computer_capacity(),"mountsAvailable":mounts_available,"mounts":mounts,"devices":devices,"manager":report})
 }
 
-fn parse_capacity(output: &[u8]) -> Option<(u64, u64)> {
+fn parse_capacity(output: &[u8], path: &str) -> Option<(u64, u64)> {
     let text = std::str::from_utf8(output).ok()?;
     for line in text.lines().skip(1) {
-        let fields: Vec<_> = line.split_whitespace().collect();
-        for values in fields.windows(4) {
+        // After unplugging, df may return the parent filesystem instead.
+        let Some(row) = line.strip_suffix(path) else {
+            continue;
+        };
+        if !row.ends_with(char::is_whitespace) {
+            continue;
+        }
+        let fields: Vec<_> = row.split_whitespace().collect();
+        if let Some(values) = fields.windows(4).next_back() {
             if !values[3].ends_with('%') {
                 continue;
             }
@@ -163,22 +178,25 @@ fn parse_capacity(output: &[u8]) -> Option<(u64, u64)> {
     None
 }
 #[cfg(unix)]
-fn network_capacity(path: &Path) -> Option<(u64, u64)> {
+fn reported_capacity(path: &Path) -> Option<(u64, u64)> {
     let path = path.to_str()?;
     let binary = if Path::new("/bin/df").exists() {
         "/bin/df"
     } else {
         "/usr/bin/df"
     };
-    parse_capacity(&capture(
-        binary,
-        &["-kP", path],
-        std::time::Duration::from_secs(2),
-        64 * 1024,
-    )?)
+    parse_capacity(
+        &capture(
+            binary,
+            &["-kP", path],
+            std::time::Duration::from_secs(2),
+            64 * 1024,
+        )?,
+        path,
+    )
 }
 #[cfg(not(unix))]
-fn network_capacity(_path: &Path) -> Option<(u64, u64)> {
+fn reported_capacity(_path: &Path) -> Option<(u64, u64)> {
     None
 }
 
@@ -240,6 +258,9 @@ mod linux {
                     | "jfs"
                     | "udf"
                     | "bcachefs"
+                    | "apfs"
+                    | "fuse.apfs"
+                    | "fuse.apfs-fuse"
                     | "fuseblk"
                     | "fuse"
             )
@@ -288,8 +309,13 @@ mod linux {
                     if !m.network
                         && let Ok(stat) = rustix::fs::statvfs(&m.path)
                     {
-                        m.capacity = stat.f_blocks.checked_mul(stat.f_frsize);
-                        m.available = stat.f_bavail.checked_mul(stat.f_frsize);
+                        let unit = if stat.f_frsize == 0 {
+                            stat.f_bsize
+                        } else {
+                            stat.f_frsize
+                        };
+                        m.capacity = stat.f_blocks.checked_mul(unit);
+                        m.available = stat.f_bavail.checked_mul(unit);
                     }
                     m
                 })
@@ -371,8 +397,12 @@ mod linux {
         Some((
             v[2].into(),
             DiskCounters {
-                traffic: [n(5)?.checked_mul(512)?, n(9)?.checked_mul(512)?,
-                    n(3)?.checked_add(n(7)?)?, n(6)?.checked_add(n(10)?)?],
+                traffic: [
+                    n(5)?.checked_mul(512)?,
+                    n(9)?.checked_mul(512)?,
+                    n(3)?.checked_add(n(7)?)?,
+                    n(6)?.checked_add(n(10)?)?,
+                ],
                 busy_ms: n(12),
             },
         ))
@@ -464,7 +494,10 @@ mod mac {
                 let ms = n("Total Time (Read)")?.checked_add(n("Total Time (Write)")?)? / 1_000_000;
                 Some((
                     id.to_string(),
-                    DiskCounters { traffic: [n("Bytes (Read)")?, n("Bytes (Write)")?, ops, ms], busy_ms: None },
+                    DiskCounters {
+                        traffic: [n("Bytes (Read)")?, n("Bytes (Write)")?, ops, ms],
+                        busy_ms: None,
+                    },
                 ))
             })
             .collect()
@@ -664,16 +697,34 @@ mod destination_tests {
     fn parses_smb_capacity_and_rejects_invalid_reports() {
         let report=b"Filesystem 1024-blocks Used Available Capacity Mounted on\n//host/share 950585404 745369816 205215588 79% /Volumes/Family Files\n";
         assert_eq!(
-            parse_capacity(report),
+            parse_capacity(report, "/Volumes/Family Files"),
             Some((950585404 * 1024, 205215588 * 1024))
         );
         assert!(
             parse_capacity(
-                b"Filesystem Blocks Used Available Capacity Mounted\nshare 10 2 99 20% /share\n"
+                b"Filesystem Blocks Used Available Capacity Mounted\nshare 10 2 99 20% /share\n",
+                "/share"
             )
             .is_none()
         );
-        assert!(parse_capacity(b"unavailable").is_none());
+        assert!(parse_capacity(b"unavailable", "/share").is_none());
+    }
+    #[test]
+    fn external_capacity_requires_the_exact_mounted_path() {
+        let df=b"Filesystem Blocks Used Available Capacity Mounted\n/dev/fuse 2048 512 1536 25% /mnt/usb photos\n";
+        assert_eq!(
+            parse_capacity(df, "/mnt/usb photos"),
+            Some((2097152, 1572864))
+        );
+        assert_eq!(parse_capacity(df, "/mnt/photos"), None);
+        assert_eq!(
+            parse_capacity(b"Header\n/dev/sda1 100 20 80 20% /\n", "/mnt/usb"),
+            None
+        );
+        assert_eq!(
+            parse_capacity(b"Header\n/dev/fuse 0 0 0 0% /mnt/usb\n", "/mnt/usb"),
+            None
+        );
     }
     #[test]
     fn hides_system_mounts_without_restricting_manual_folder_paths() {
