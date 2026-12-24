@@ -1210,7 +1210,7 @@ function operationsPage(){
       const status=complete?"Complete":paused||reason[c.state]?"Paused":c.state==="running"&&active?"Running":"Waiting";
       jobStatus(row,status);
       activityBar(row.cells[2],title,done,expected,{errors,readyLabel:checking?"Checked":"Ready",suffix:checking?" checked":kind==="exif"?" cached":" ready"});
-      detailLines(row.cells[3],[remaining?remaining.toLocaleString()+" remaining":"",errors?errors.toLocaleString()+" failed · will retry":"",!complete&&(paused?reason.paused:reason[c.state]),kind==="gps"?"Includes files without GPS or camera tags":kind==="exif"?"Resolution and detailed metadata":kind==="video"?"Compares running time and sampled frames":"",c.estimates?.[kind==="video"?4:i]]);
+      detailLines(row.cells[3],[remaining?remaining.toLocaleString()+" remaining":"",errors?errors.toLocaleString()+" failed · will retry":"",!complete&&(paused?reason.paused:reason[c.state]),kind==="gps"?"Includes files without GPS or camera tags":kind==="exif"?"Resolution and detailed metadata":kind==="video"?"Compares running time and sampled frames":"",status==="Running"&&c.estimates?.[kind==="video"?4:i]]);
       if(i===(firstIncomplete<0?0:firstIncomplete))row.cells[4].append(toggle);
       groups[complete?2:status==="Running"?0:1].append(row);
     });
