@@ -72,14 +72,14 @@ sudo /usr/lib/hearth/check-ready
 # Missing data may not be replaced with a new household during configuration.
 sudo systemctl stop hearth
 sudo mv /var/lib/hearth/core /var/lib/hearth/preserved
-if sudo /var/lib/dpkg/info/hearth.postinst configure; then
+if sudo /var/lib/dpkg/info/sketos.postinst configure; then
     echo 'Unexpected initialization after household disappearance' >&2; exit 1
 fi
 [[ ! -e /var/lib/hearth/core ]]
 sudo mv /var/lib/hearth/preserved /var/lib/hearth/core
-sudo /var/lib/dpkg/info/hearth.postinst configure
+sudo /var/lib/dpkg/info/sketos.postinst configure
 sudo /usr/lib/hearth/check-ready
-sudo apt-get purge -y hearth
+sudo apt-get purge -y sketos
 [[ $(sudo cat /var/lib/hearth/core/instance) == "$instance" ]]
 [[ $(sudo cat /var/lib/hearth/core/fixture.txt) == retained ]]
 [[ $(id -u hearth) == "$uid" ]]

@@ -39,10 +39,11 @@ def stage_package(dest, binaries, version, architecture, dependencies, contract)
     control = dest / "DEBIAN"
     control.mkdir(parents=True)
     (control / "control").write_text(
-        f"Package: hearth\nVersion: {version}\nArchitecture: {architecture}\n"
+        f"Package: sketos\nVersion: {version}\nArchitecture: {architecture}\n"
         f"Maintainer: Sketos maintainers <{CONTACT}>\n"
+        "Conflicts: hearth\n"
         "Suggests: python3-pampy\n"
-        f"Depends: {dependencies}, passwd, util-linux, python3, gpgv, apt, systemd\n"
+        f"Depends: {dependencies}, passwd, util-linux, python3, gpgv, apt, systemd, ffmpeg, libimage-exiftool-perl, libheif-examples, libheif-plugin-libde265\n"
         "Section: net\nPriority: optional\nHomepage: https://github.com/sketosnet/sketos\n"
         "Description: Sketos household server\n"
         " Release binaries with a private systemd service and explicit signed updates.\n"
@@ -64,7 +65,8 @@ def stage_package(dest, binaries, version, architecture, dependencies, contract)
     (control / "conffiles").write_text("/etc/hearth/service.conf\n")
     copy(ASSETS / "check-ready.py", dest / "usr/lib/hearth/check-ready", 0o755)
     copy(ASSETS / "install-release.py", dest / "usr/sbin/hearth-install-release", 0o755)
-    copy(ROOT / "docs/linux.md", dest / "usr/share/doc/hearth/linux.md")
+    copy(ROOT / "LICENSE", dest / "usr/share/doc/sketos/copyright")
+    copy(ROOT / "docs/linux.md", dest / "usr/share/doc/sketos/linux.md")
     manifest = dest / "usr/share/hearth/storage-contract"
     manifest.parent.mkdir(parents=True)
     manifest.write_text(contract + "\n")
@@ -102,9 +104,9 @@ def main():
         work = Path(folder)
         (work / "debian").mkdir()
         (work / "debian/control").write_text(
-            "Source: hearth\nSection: net\nPriority: optional\n"
+            "Source: sketos\nSection: net\nPriority: optional\n"
             f"Maintainer: Sketos maintainers <{CONTACT}>\n\n"
-            "Package: hearth\nArchitecture: any\nDescription: Sketos household server\n"
+            "Package: sketos\nArchitecture: any\nDescription: Sketos household server\n"
         )
         command = ["dpkg-shlibdeps", "-O"] + ["-e" + str((args.binaries / b).resolve()) for b in BINS]
         dependencies = subprocess.check_output(command, cwd=work, text=True).strip().removeprefix("shlibs:Depends=")
@@ -112,7 +114,7 @@ def main():
             raise RuntimeError("unexpected shared-library dependencies")
         stage = work / "package"
         stage_package(stage, args.binaries, args.version, architecture, dependencies, contract)
-        package = args.output / f"hearth_{args.version}_{architecture}.deb"
+        package = args.output / f"sketos_{args.version}_{architecture}.deb"
         if package.exists():
             raise RuntimeError("release already exists; choose a new version, never replace a release")
         subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", str(stage), str(package)], check=True)

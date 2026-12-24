@@ -34,6 +34,8 @@ with tempfile.TemporaryDirectory() as td:
                     break
                 time.sleep(0.1)
             assert child.poll() is None
+            assert b'Port 18790 is in use' in run('serve').stderr
+            assert (base/'service.pid').read_text().strip() == str(child.pid)
             assert run('setup').returncode == 0
             url='http://127.0.0.1:18790/'
             def api(action,params,token):

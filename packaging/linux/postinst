@@ -44,6 +44,9 @@ if [ -d /run/systemd/system ]; then
         touch "$base/service-configured"
     fi
     if systemctl is-enabled --quiet hearth.service; then
+        # An explicit install or rollback starts a new attempt. Keep the
+        # normal crash-loop limit between package transactions.
+        systemctl reset-failed hearth.service || true
         systemctl restart hearth.service
         if ! /usr/lib/hearth/check-ready; then
             systemctl stop hearth.service

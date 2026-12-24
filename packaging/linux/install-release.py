@@ -52,7 +52,7 @@ def verify(incoming, staging, keyring):
     version, arch = manifest["version"], manifest["architecture"]
     if not isinstance(version, str) or not re.fullmatch(r"[0-9][a-zA-Z0-9.+~:-]*", version):
         raise ValueError("invalid version")
-    if arch not in ("amd64", "arm64") or manifest["package"] != f"hearth_{version}_{arch}.deb":
+    if arch not in ("amd64", "arm64") or manifest["package"] != f"sketos_{version}_{arch}.deb":
         raise ValueError("invalid package name or architecture")
     size = manifest["size"]
     if type(size) is not int or not 0 < size <= LIMIT:
@@ -67,7 +67,7 @@ def verify(incoming, staging, keyring):
     fields = subprocess.check_output([
         "dpkg-deb", "--show", "--showformat=${Package}\n${Version}\n${Architecture}\n", str(package)
     ], text=True).splitlines()
-    if fields != ["hearth", version, arch]:
+    if fields != ["sketos", version, arch]:
         raise ValueError("package identity differs from its signed manifest")
     return manifest, package
 
@@ -84,11 +84,11 @@ def main():
         try:
             info = path.lstat()
         except FileNotFoundError:
-            parser.error("install the independently verified release keyring first; see /usr/share/doc/hearth/linux.md")
+            parser.error("install the independently verified release keyring first; see /usr/share/doc/sketos/linux.md")
         if info.st_uid != 0 or info.st_mode & 0o022 or path.is_symlink():
             parser.error("release trust must be root-owned, nonlinked, and not group/world writable")
     if not KEYRING.is_file():
-        parser.error("install the verified release keyring first; see /usr/share/doc/hearth/linux.md")
+        parser.error("install the verified release keyring first; see /usr/share/doc/sketos/linux.md")
     if DEPLOY.is_symlink():
         parser.error("deployment directory must not be linked")
     DEPLOY.mkdir(mode=0o755, exist_ok=True)
@@ -107,7 +107,7 @@ def main():
             if contract.exists() and contract.read_text().strip() != manifest["storage_contract"]:
                 parser.error("storage implementation changed; a reviewed migration is required")
             installed = subprocess.run([
-                "dpkg-query", "--show", "--showformat=${Version}", "hearth"
+                "dpkg-query", "--show", "--showformat=${Version}", "sketos"
             ], capture_output=True, text=True)
             if installed.returncode == 0:
                 older = subprocess.run(["dpkg", "--compare-versions", manifest["version"], "lt", installed.stdout]).returncode == 0

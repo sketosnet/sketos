@@ -15,7 +15,7 @@ Open the flame menu to create the first administrator account. The server
 starts at login. The Homebrew preview builds locally and has no public tunnel.
 Use disposable media while testing and keep a separate backup.
 
-[Mac setup, imports and upgrades](docs/homebrew.md) · [Moving from Hearth](docs/homebrew.md#switching-from-hearth) · [Debian package build](docs/linux.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
+[Release channels and signed APT](docs/releases.md) · [Mac setup, imports and upgrades](docs/homebrew.md) · [Moving from Hearth](docs/homebrew.md#switching-from-hearth) · [Debian package build](docs/linux.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
 
 The Debian build and the separate macOS system installer are for development.
 Some service names, data paths, tools and protocol fields retain the original

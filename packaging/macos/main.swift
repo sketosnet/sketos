@@ -63,33 +63,45 @@ private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShort
 
 #if HOMEBREW
 private let installedVersion = Bundle.main.object(forInfoDictionaryKey: "SketosFormulaVersion") as? String ?? "Unknown"
-private let upgradeCommand = "brew update && brew services stop sketos && brew upgrade sketosnet/tap/sketos && sketos setup"
+private enum Channel: String, CaseIterable {
+    case stable = "Stable", dev = "Dev"
+    var formula: String { self == .dev ? "sketos-dev" : "sketos" }
+    var tag: String { formula + "-v" }
+    static var installed: Channel { installedVersion.contains("-dev.") ? .dev : .stable }
+    var command: String {
+        let target = "sketosnet/tap/" + formula
+        let install = self == Channel.installed ? "brew upgrade \(target)" :
+            "brew install \(target) && brew upgrade \(target)"
+        return "brew update && \(install) && brew services stop \(Channel.installed.formula) && \(formula) setup"
+    }
+}
 
 // Release tags in the tap mirror published formula versions. Only compare
 // the version text. Never execute commands or open URLs from the response.
-private func latestVersion(_ refs: String) -> String? {
-    let prefix = "refs/tags/sketos-v"
+private func latestVersion(_ refs: String, channel: Channel) -> String? {
+    let prefix = "refs/tags/" + channel.tag
     return refs.split(separator: "\n").compactMap { line -> String? in
         let fields = line.split(separator: "\t")
         guard fields.count == 2, fields[1].hasPrefix(prefix) else { return nil }
         let value = String(fields[1].dropFirst(prefix.count))
-        guard value.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?$"#, options: .regularExpression) != nil else { return nil }
+        guard value.contains("-dev.") == (channel == .dev) else { return nil }
+        guard value.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+(-(dev|preview)\.[0-9]+)?$"#, options: .regularExpression) != nil else { return nil }
         return value
     }.max(by: older)
 }
 
 private func older(_ first: String, _ second: String) -> Bool {
-    let a = first.components(separatedBy: "-preview.")
-    let b = second.components(separatedBy: "-preview.")
+    let a = first.components(separatedBy: "-")
+    let b = second.components(separatedBy: "-")
     if a[0] != b[0] { return a[0].compare(b[0], options: .numeric) == .orderedAscending }
     if a.count == 1 { return false }
     return b.count == 1 || a[1].compare(b[1], options: .numeric) == .orderedAscending
 }
 
-private func checkTap() -> String? {
+private func checkTap(_ channel: Channel) -> String? {
     let task = Process()
     task.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-    task.arguments = ["ls-remote", "--tags", "--refs", "https://github.com/sketosnet/homebrew-tap.git", "sketos-v*"]
+    task.arguments = ["ls-remote", "--tags", "--refs", "https://github.com/sketosnet/homebrew-tap.git", channel.tag + "*"]
     var env = ProcessInfo.processInfo.environment
     env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     env["GIT_TERMINAL_PROMPT"] = "0"
@@ -108,7 +120,7 @@ private func checkTap() -> String? {
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     task.waitUntilExit()
     guard task.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else { return nil }
-    return latestVersion(text)
+    return latestVersion(text, channel: channel)
 }
 #endif
 
@@ -120,21 +132,36 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #if HOMEBREW
     private let updateStatus = NSMenuItem(title: "Checking for updates…", action: nil, keyEquivalent: "")
     private let copyUpdate = NSMenuItem(title: "Copy Upgrade Command", action: #selector(copyCommand), keyEquivalent: "")
+    private var channel = UserDefaults.standard.string(forKey: "releaseChannel").flatMap(Channel.init(rawValue:)) ?? Channel.installed
+    private let channels = NSMenu()
     private var fetching = false
+    @objc private func selectChannel(_ sender: NSMenuItem) {
+        guard let next = Channel(rawValue: sender.title), next != channel else { return }
+        channel = next
+        UserDefaults.standard.set(next.rawValue, forKey: "releaseChannel")
+        for entry in channels.items { entry.state = entry === sender ? .on : .off }
+        copyUpdate.isHidden = true
+        item?.button?.title = ""
+        checkUpdates()
+    }
     @objc private func checkUpdates() {
         guard !fetching else { return }
         fetching = true
+        let requested = channel
         updateStatus.title = "Checking for updates…"
         DispatchQueue.global(qos: .utility).async {
-            let latest = checkTap()
+            let latest = checkTap(requested)
             DispatchQueue.main.async {
                 self.fetching = false
+                guard requested == self.channel else { self.checkUpdates(); return }
                 guard let latest = latest else {
                     self.updateStatus.title = "Check failed · Check GitHub access or network"
                     return
                 }
-                let available = older(installedVersion, latest)
-                self.updateStatus.title = available ? "Update available · " + latest : "Sketos is up to date"
+                let switching = requested != Channel.installed
+                let available = switching || older(installedVersion, latest)
+                self.updateStatus.title = requested.rawValue + " · " + latest + (available ? " available" : " · up to date")
+                self.copyUpdate.title = switching ? "Copy Command to Switch to " + requested.rawValue : "Copy Upgrade Command"
                 self.copyUpdate.isHidden = !available
                 self.item?.button?.title = available ? " ↑" : ""
                 self.item?.button?.toolTip = available ? "Sketos " + latest + " available" : "Sketos " + installedVersion
@@ -143,7 +170,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc private func copyCommand() {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(upgradeCommand, forType: .string)
+        NSPasteboard.general.setString(channel.command, forType: .string)
         let alert = NSAlert()
         alert.messageText = "Upgrade command copied"
         alert.informativeText = "Finish imports and back up your library first. Quit the menu app, then paste the command in Terminal. Upgrading stops the server until setup runs again."
@@ -187,6 +214,13 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "Copy Local Address", action: #selector(copyAddress), keyEquivalent: "")
         #if HOMEBREW
         menu.addItem(withTitle: "Sketos " + installedVersion, action: nil, keyEquivalent: "")
+        let selector = menu.addItem(withTitle: "Release Channel", action: nil, keyEquivalent: "")
+        selector.submenu = channels
+        for choice in Channel.allCases {
+            let entry = channels.addItem(withTitle: choice.rawValue, action: #selector(selectChannel(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.state = choice == channel ? .on : .off
+        }
         menu.addItem(updateStatus)
         menu.addItem(withTitle: "Check for Updates…", action: #selector(checkUpdates), keyEquivalent: "")
         copyUpdate.isHidden = true
@@ -254,8 +288,16 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 
 #if HOMEBREW
+if CommandLine.arguments.contains("--test-channels") {
+    let refs = "a\trefs/tags/sketos-v0.9.0-preview.4\nb\trefs/tags/sketos-dev-v0.9.0-dev.12\nc\trefs/tags/sketos-v9.0.0;bad\nd\trefs/tags/sketos-dev-v0.9.0-dev.2"
+    precondition(latestVersion(refs, channel: .stable) == "0.9.0-preview.4")
+    precondition(latestVersion(refs, channel: .dev) == "0.9.0-dev.12")
+    precondition(Channel.dev.command.contains("sketos-dev setup"))
+    precondition(Channel.stable.command.contains("sketos setup"))
+    exit(0)
+}
 if CommandLine.arguments.dropFirst().first == "--check-updates" {
-    guard let latest = checkTap() else { exit(1) }
+    guard let latest = checkTap(CommandLine.arguments.contains("--dev") ? .dev : .stable) else { exit(1) }
     print("Installed \(installedVersion), latest \(latest)")
     exit(0)
 }

@@ -43,6 +43,8 @@ drive jobs. Admin → Activity keeps server operations and links to Imports.
 
 ## Updates and removal
 
+Choose **Release Channel** in the menu to follow Stable or opt into Dev. [Channel and update details](releases.md).
+
 The flame menu checks release tags in the tap on launch and every
 six hours while running. Check for Updates checks on demand. An upward arrow
 indicates a newer version. Copy Upgrade Command places the commands on the

@@ -1,0 +1,76 @@
+name: Build Sketos
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    concurrency:
+      group: check-${{ github.ref }}-${{ matrix.os }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      HEARTH_BUILD_COMMIT: ${{ github.sha }}
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          if [[ $RUNNER_OS == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y apt-utils dpkg-dev libheif-examples libheif-plugin-libde265 ffmpeg libimage-exiftool-perl
+            python3 packaging/linux/test_release.py
+            python3 -m unittest discover -s packaging/linux -p test_accounts.py
+          else
+            brew install ffmpeg exiftool libheif
+          fi
+      - name: Test and select channel
+        run: |
+          cargo test --locked
+          python3 scripts/test-cloudflare.py
+          python3 scripts/test-device-dns.py
+          version=$(cat VERSION)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?$ ]]
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            version="$(cut -d- -f1 VERSION)-dev.$GITHUB_RUN_NUMBER"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Mac service and menu
+        if: runner.os == 'macOS'
+        run: |
+          profile=release
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then profile=dev; fi
+          HEARTH_FORMULA_VERSION="$VERSION" cargo build --locked --profile "$profile" --features homebrew-mac --bin hearth-server
+          if [[ "$profile" == dev ]]; then profile=debug; fi
+          bash packaging/homebrew/menu.sh "$RUNNER_TEMP/Sketos.app" "$GITHUB_RUN_NUMBER" "$VERSION"
+          "$RUNNER_TEMP/Sketos.app/Contents/MacOS/Sketos" --test-channels
+          python3 packaging/homebrew/test.py "target/$profile/hearth-server"
+      - name: Build package and exercise install, upgrade, and signed APT
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release --locked --bins
+          for n in 1 2; do
+            python3 packaging/linux/build.py --version "0.9.0~ci.$n-1" --output "$RUNNER_TEMP/ci$n"
+          done
+          bash packaging/linux/test-service.sh "$RUNNER_TEMP"/ci1/*.deb "$RUNNER_TEMP"/ci2/*.deb
+          python3 packaging/linux/build.py --version "$(echo "$VERSION" | tr - '~')-1" --output dist
+      - if: runner.os == 'Linux' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: deb-${{ runner.arch }}
+          path: dist/*.deb
+          if-no-files-found: error
+          retention-days: 14
