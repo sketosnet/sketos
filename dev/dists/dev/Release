@@ -1,0 +1,28 @@
+Architectures: amd64 arm64
+Codename: dev
+Components: main
+Date: Thu, 24 Dec 2026 18:17:13 +0000
+Valid-Until: Thu, 07 Jan 2027 18:17:13 +0000
+Label: Sketos
+Origin: Sketos
+Suite: dev
+MD5Sum:
+ 2a0082be2bc75f2e35cd762a3a75bad8              760 main/binary-amd64/Packages
+ e6de4a1cff9a009d3055aa3334af6d10              526 main/binary-amd64/Packages.gz
+ bebb509bc1e365188ba6af01a6058b7c              760 main/binary-arm64/Packages
+ 777ccef343fd034323edcfc23796fe71              528 main/binary-arm64/Packages.gz
+SHA1:
+ 2c6becd14e924dce4d13b224621768b25a55b6b2              760 main/binary-amd64/Packages
+ 5f82383bc786f8ad031ebd8118c5d98efecb65cc              526 main/binary-amd64/Packages.gz
+ f984323b80ba9b422b1ee141885622dcf1d859be              760 main/binary-arm64/Packages
+ 999cc3cef973358f8d3c3b21df0d911b9c1e6661              528 main/binary-arm64/Packages.gz
+SHA256:
+ 4f78d3cc9c6ba0e063370863b1064386f427280b237bc78b5c9598eb94d3b1af              760 main/binary-amd64/Packages
+ b3b2fddb96f7480b16eead0b7f692827db43c2f64acca711094670435ac862b8              526 main/binary-amd64/Packages.gz
+ d0d19a303573b7ad9ff612d84fda06a8f792f8682406fa3471f7dc8119cf6257              760 main/binary-arm64/Packages
+ 9ada5535034483ab41fb781821ad76c4449d3aaeb1b283d48330be719ac8680e              528 main/binary-arm64/Packages.gz
+SHA512:
+ 97fe2f1af999f03197c39f42eddf9d895b52d03aec7fb01192d9e60d4dad496d85e3161484c317ae32961444d3e321b731f52bea9d76693b67bb6674cbc8b5dc              760 main/binary-amd64/Packages
+ 02472d26ac0fb4dc379100a6b02189ee18d2d7cb4b4e42375bcf0c91b81cf9f04078dee81d4dbc4d3d9c89c95065590fdcc038de1707da555461899c3c503153              526 main/binary-amd64/Packages.gz
+ b989cbb826e8e63c3ff7178d485de44f880d3c29e6fe19d3606730648a31b3f9d77e7be8fbe32e3e8d558877f6fc54311ff7decaab7709a21264267389c645c1              760 main/binary-arm64/Packages
+ 4cdc776dd48f2941d847fd869c451673b46ebf6037359e23c65c88f11d8fe3003ce44cb986e1229df3b905066a14e72fee0fbb839f1afdb5356195ecb5f77078              528 main/binary-arm64/Packages.gz
