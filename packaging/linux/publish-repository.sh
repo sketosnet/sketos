@@ -35,8 +35,13 @@ apt-ftparchive \
     -o APT::FTPArchive::Release::Codename="$suite" \
     -o APT::FTPArchive::Release::Architectures='amd64 arm64' \
     -o APT::FTPArchive::Release::Components=main \
-    -o "APT::FTPArchive::Release::Valid-Until=$valid" \
-    release dists/$suite > dists/$suite/Release
+    release "dists/$suite" > Release.tmp
+# Older apt-ftparchive silently ignores Valid-Until. Set it explicitly
+# before signing and keep the temporary file outside the indexed directory.
+grep -q '^Date: ' Release.tmp
+sed -e '/^Valid-Until:/d' -e "/^Date: /a Valid-Until: $valid" Release.tmp > "dists/$suite/Release"
+rm -f Release.tmp
+grep -Fxq "Valid-Until: $valid" "dists/$suite/Release"
 gpg --batch --local-user "$key" --digest-algo SHA256 --clearsign --output dists/$suite/InRelease dists/$suite/Release
 gpg --batch --local-user "$key" --digest-algo SHA256 --armor --detach-sign --output dists/$suite/Release.gpg dists/$suite/Release
 gpg --batch --export "$key" > sketos-archive-keyring.gpg
