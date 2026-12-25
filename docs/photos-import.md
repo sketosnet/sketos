@@ -9,6 +9,36 @@ Use Select Photos with clicks, Shift-click ranges or dragging, then Add to Space
 Adding a Space keeps the original in place. Removing a tag leaves other
 Spaces intact. Photos from server scans remain in Everyone.
 
+## Collecting photos without accounts
+
+1. In **Photos → ☰ → Guest links**, choose a Photos-only Space you manage or
+   create an album such as *Christmas*. A new album starts with just you.
+2. Choose **Create upload link**. Copy or share it privately with contributors.
+   Anyone who receives this link can add pictures without signing in. The link
+   does not let them browse the album, download files or manage other links.
+3. Guests open the link in a browser, choose pictures and tap **Send**. Keep
+   the page open until each picture shows **Sent**. Retry any failed pictures.
+   The server accepts JPEG, PNG and HEIC/HEIF still images up to 32 MiB and
+   64 megapixels each, with a maximum of 16,384 pixels on either edge.
+   Each upload link accepts up to 500 files or 5 GiB, whichever comes first.
+4. **Review album** in Photos. Remove any pictures you want to keep out of the
+   gallery. Return to **Guest links** and choose **Create view link** to share
+   previews of all current photos, up to 500. Videos and future uploads stay out.
+   **Refresh gallery** replaces the link, so send the new one to viewers.
+
+Sketos keeps the original file the browser sends. The organizer and album
+members can see embedded locations and camera details. If a photo picker strips
+them, choose the original file from Files. Sketos does not request the phone’s
+current location. The separate guest gallery strips embedded metadata and
+provides JPEG previews only. People can still save or forward previews.
+
+Start the [public tunnel](cloudflare.md) before creating links for people
+outside your network. The Homebrew preview supports local access only.
+A local link stays local when a tunnel starts. Replace it to get a public link.
+Both link types expire after 30 days. Revoke either at any time without
+deleting the album or its pictures. Treat each link like a private invitation.
+Anyone it is forwarded to can use it until it expires or you revoke it.
+
 ## Adding photos
 
 - **Scan** is for administrators. Finish copying first. Choose All Photos

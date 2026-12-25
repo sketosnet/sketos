@@ -80,6 +80,122 @@ class Photos(unittest.TestCase):
             self.assertNotIn(self.token,result[field]);self.assertNotIn('?',result[field])
         return result,cookie
 
+    def guest_key(self,album,kind):
+        state=self.photos('guest-create',dict(album=album,kind=kind))
+        self.assertFalse(state['public'])
+        link=next(row for row in state['albums'] if row['id']==album)[kind]
+        address,secret=link['url'].split('#')
+        self.assertEqual(address,'http://'+self.host+'/guest')
+        self.assertRegex(secret,r'^[0-9a-f]{64}$')
+        self.assertGreater(link['expires'],time.time())
+        return secret
+
+    def guest(self,key,action='info',body=None,status=200):
+        headers={'X-Sketos-Album':key}
+        return self.request('POST','/guest-api/'+action,body,headers,status,token='')[1]
+
+    def test_guest_links_require_manager_and_reject_invalid_uploads(self):
+        album=self.photos('create-album',{'title':'Winter'})['id']
+        key=self.guest_key(album,'upload')
+        self.api('add-user',{'user':'reader','password':'reader photos test password'})
+        self.api('space-directory',{'spaces':dict(op='member',space=album,user='reader',enabled=True)})
+        reader=self.api('login',{'user':'reader','password':'reader photos test password'})['token']
+        self.assertNotIn(album,[row['id'] for row in self.photos('guest-links',token=reader)['albums']])
+        for action in ('guest-create','guest-revoke'):
+            self.photos(action,dict(album=album,kind='upload'),token=reader,status=403)
+        self.photos('guest-create',dict(album='Family',kind='upload'),status=403)
+        self.photos('guest-links',token=key,status=(401,403))
+        self.request('POST','/guest-api/info',token='',status=403)
+        self.request('POST','/guest-api/info',headers={'Origin':'https://other.invalid','X-Sketos-Album':key},token='',status=403)
+        self.guest('0'*64,status=403)
+        self.guest(key,'upload',b'not an image',415)
+        self.guest(key,'upload',b'\xff\xd8\xff\xe0'+bytes(100),422)
+        self.assertEqual(self.photos('album-items',dict(album=album))['items'],[])
+        replacement=self.guest_key(album,'upload')
+        self.assertNotEqual(key,replacement)
+        self.guest(key,status=403)
+        self.assertEqual(json.loads(self.guest(replacement))['title'],'Winter')
+
+    def test_guest_link_restart_quota_and_expiry(self):
+        album=self.photos("create-album",{"title":"Vacation"})["id"]
+        upload=self.guest_key(album,"upload")
+        self.stop()
+        self.start()
+        self.assertEqual(json.loads(self.guest(upload))["remaining"],500)
+        image=(Path(__file__).parents[1]/"tests/fixtures/photos-live.jpg").read_bytes()
+        with sqlite3.connect(self.core/"guest-albums.sqlite") as db:
+            db.execute("UPDATE links SET count=500")
+            db.commit()
+            self.guest(upload,"upload",image,507)
+            db.execute("UPDATE links SET count=0,bytes=?",(5*1024**3-1,))
+            db.commit()
+            self.guest(upload,"upload",image,507)
+            db.execute("UPDATE links SET bytes=0,expires=1")
+            db.commit()
+            self.guest(upload,status=403)
+            self.guest(upload,"upload",image,403)
+
+    def test_guest_retains_private_original_and_shares_only_clean_preview(self):
+        album=self.photos('create-album',{'title':'Holiday'})['id']
+        upload=self.guest_key(album,'upload')
+        image=self.base/'holiday.jpg'
+        shutil.copyfile(Path(__file__).resolve().parents[1]/'tests/fixtures/photos-live.jpg',image)
+        subprocess.run(['exiftool','-overwrite_original','-Model=Fixture Camera','-GPSLatitude=40.25',
+                        '-GPSLatitudeRef=N','-GPSLongitude=73.75','-GPSLongitudeRef=W',image],check=True)
+        original=image.read_bytes()
+        self.assertEqual(json.loads(self.guest(upload,'upload',original)),{'ok':True})
+        info=json.loads(self.guest(upload))
+        self.assertEqual((info['kind'],info['photos']),('upload',[]))
+        item,=self.photos('album-items',dict(album=album))['items']
+        fields=self.photos('info-cached',{'id':item['id']})
+        self.assertEqual(fields['Hearth:CameraModel'],'Fixture Camera')
+        self.assertAlmostEqual(fields['Hearth:Location']['latitude'],40.25)
+        self.assertAlmostEqual(fields['Hearth:Location']['longitude'],-73.75)
+        ticket,cookie=self.ticket(item['id'])
+        self.assertEqual(self.request('GET',ticket['url'],headers={'Cookie':cookie},token='')[1],original)
+        view=self.guest_key(album,'view')
+        gallery=json.loads(self.guest(view))
+        self.assertEqual(gallery['kind'],'view')
+        public_id,=gallery['photos']
+        self.assertNotIn(item['id'],json.dumps(gallery))
+        self.request('GET',ticket['url'],headers={'X-Sketos-Album':view},token='',status=401)
+        self.guest(view,'upload',original,403)
+        self.guest(upload,'preview/'+public_id,status=403)
+        self.guest(view,'preview/'+item['id'],status=404)
+        self.photos("rotate-photo",dict(id=item["id"],rotation=1))
+        headers,preview=self.request("POST","/guest-api/preview/"+public_id,headers={"X-Sketos-Album":view},token="")
+        self.assertEqual(headers["x-sketos-turns"],"1")
+        self.assertTrue(preview.startswith(b'\xff\xd8'))
+        tags=json.loads(subprocess.check_output(['exiftool','-j','-n','-GPS:All','-Model','-'],input=preview))[0]
+        self.assertEqual(set(tags),{'SourceFile'})
+        self.photos('guest-revoke',dict(album=album,kind='upload'))
+        self.guest(upload,'upload',original,403)
+        self.assertEqual(self.guest(view,'preview/'+public_id),preview)
+        self.photos('tag-photos',dict(album=album,ids=[item['id']],enabled=False))
+        self.guest(view,'preview/'+public_id,status=404)
+
+    def test_guest_view_is_a_snapshot_and_can_be_revoked_independently(self):
+        album=self.photos('create-album',{'title':'Reunion'})['id']
+        upload=self.guest_key(album,'upload')
+        fixtures=Path(__file__).resolve().parents[1]/'tests/fixtures'
+        self.guest(upload,'upload',(fixtures/'photos-live.jpg').read_bytes())
+        view=self.guest_key(album,'view')
+        before=json.loads(self.guest(view))['photos']
+        self.assertEqual(len(before),1)
+        png=subprocess.check_output(['ffmpeg','-nostdin','-v','error','-i',fixtures/'photos-live.jpg',
+                                     '-frames:v','1','-c:v','png','-f','image2pipe','pipe:1'])
+        self.guest(upload,'upload',png)
+        self.assertEqual(json.loads(self.guest(view))['photos'],before)
+        refreshed=self.guest_key(album,'view')
+        self.guest(view,status=403)
+        self.assertEqual(len(json.loads(self.guest(refreshed))['photos']),2)
+        self.photos('guest-revoke',dict(album=album,kind='view'))
+        self.guest(refreshed,status=403)
+        self.assertEqual(json.loads(self.guest(upload))['kind'],'upload')
+        if shutil.which('heif-dec') or shutil.which('heif-convert'):
+            self.guest(upload,'upload',(fixtures/'photos.heic').read_bytes())
+            self.assertEqual(len(self.photos('album-items',dict(album=album))['items']),3)
+
     def test_tags_exif_and_edits_while_batch_scan_runs(self):
         media=(Path(__file__).resolve().parents[1]/'tests/fixtures/photos-live.jpg').read_bytes()
         self.request('POST','/photos-api/upload/Personal.jpg',media)

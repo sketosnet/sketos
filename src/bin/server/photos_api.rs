@@ -2,6 +2,8 @@
 use super::{Host, service};
 #[path = "photos_content.rs"]
 mod media;
+#[path = "guest.rs"]
+mod guest;
 use axum::{
     Router,
     body::Bytes,
@@ -50,6 +52,7 @@ struct Input {
 }
 pub fn router() -> Router<Host> {
     Router::new()
+        .merge(guest::router())
         .route("/photos-api/upload/{name}", post(upload))
         .route("/photos-api/chunks/{name}", post(chunk))
         .route("/photos-api/upload-status/{id}", get(upload_status))
@@ -136,6 +139,9 @@ fn dispatch(host: Host, token: &str, action: &str, p: Input) -> Result<Response,
         service::Failure::Denied => (StatusCode::UNAUTHORIZED, "Sign in again.").into_response(),
         _ => (StatusCode::FORBIDDEN, "Access denied.").into_response(),
     })?;
+    if matches!(action, "guest-links" | "guest-create" | "guest-revoke") {
+        return guest::manage(&host, &mut s, &actor, action, &p.album, &p.kind);
+    }
     if matches!(action,"start-purge"|"purge-status"|"stop-purge") {
         let catalog=s.photos_catalog().map_err(|_|StatusCode::CONFLICT.into_response())?;
         let shared=actor.admin&&s.shared_photos(&actor.user);

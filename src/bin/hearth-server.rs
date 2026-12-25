@@ -201,11 +201,17 @@ async fn guard(State(host): State<Host>, mut req: Request, next: Next) -> Respon
             return axum::response::Redirect::temporary(url).into_response()
         }
     }
+    let guest = req.uri().path() == "/guest";
     let mut response = next.run(req).await;
     let h = response.headers_mut();
     h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     h.insert(header::CONTENT_SECURITY_POLICY,
         "default-src 'self'; img-src 'self' https://i.discogs.com; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'".parse().unwrap());
+    if guest {
+        h.insert(header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self' blob:; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'".parse().unwrap());
+        h.insert("x-robots-tag", "noindex, nofollow".parse().unwrap());
+    }
     h.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     h.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
     response
