@@ -113,6 +113,20 @@ def check_uploads(page, base, core):
     for source in [private, skipped, removed]:
         assert source.read_bytes() not in stored, source
 
+    # Switching to Everyone closes the pane. The resulting blur must not
+    # undo the choice or make the three private uploads look shared.
+    click('Photos menu')
+    spaces = dialog.get_by_role('combobox', name='Space', exact=True)
+    expect(spaces).to_contain_text('All accessible photos')
+    spaces.click()
+    page.get_by_role('option', name='Everyone', exact=True).click()
+    expect(dialog).to_be_hidden()
+    expect(page.locator('.photo-card')).to_have_count(0)
+    click('Photos menu')
+    expect(spaces).to_contain_text('Everyone')
+    dialog.get_by_role('button', name='Photos', exact=True).click()
+    expect(page.locator('.photo-card')).to_have_count(3)
+
     # Files in a Space preserves nested paths and reads every directory batch.
     page.goto('/apps/files')
     click('Add file')
