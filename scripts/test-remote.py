@@ -27,6 +27,44 @@ class Remote(fixture.LargeFiles):
         self.token=self.api('login',{'user':'owner','password':PASSWORD},token='')['token']
     def change(self,operation,hostname='',name='',**kwargs):
         return self.api('remote',{'operation':operation,'hostname':hostname,'name':name,'current_password':PASSWORD},**kwargs)
+    def test_guest_album_through_connector(self):
+        self.setup_connector()
+        self.api("set-app",{"app":"photos","enabled":True})
+        album=self.api("create-album",{"title":"Holiday photos"},prefix="photos-api")["id"]
+        def create(kind):
+            links=self.api("guest-create",dict(album=album,kind=kind),prefix="photos-api")
+            return links["albums"][0][kind]["url"].split("#")
+        _,private=create("upload")
+        self.change("configure",DOMAIN)
+        self.change("start")
+        for _ in range(100):
+            if (self.folder/"observed").exists():break
+            time.sleep(.03)
+        addr=re.search(r"http://(127[.]0[.]0[.]1:[0-9]+)",(self.folder/"observed").read_text())[1]
+        def send(path,key,body=b"",status=200,edge="a"*64):
+            con=http.client.HTTPConnection(addr,timeout=15)
+            headers={"Host":DOMAIN,"Origin":"https://"+DOMAIN,"X-Hearth-Edge":edge,"X-Sketos-Album":key}
+            con.request("POST",path,body,headers)
+            response=con.getresponse()
+            data=response.read()
+            con.close()
+            self.assertEqual(response.status,status,path)
+            self.assertIsNone(response.getheader("Set-Cookie"))
+            if status==200:self.assertEqual(response.getheader("Cache-Control"),"no-store")
+            return data
+        send("/guest-api/info",private,status=403)
+        url,upload=create("upload")
+        self.assertEqual(url,"https://"+DOMAIN+"/guest")
+        send("/guest-api/info",upload,status=403,edge="b"*64)
+        self.assertEqual(json.loads(send("/guest-api/info",upload))["kind"],"upload")
+        send("/guest-api/upload",upload,(Path(__file__).parents[1]/"tests/fixtures/photos-live.jpg").read_bytes())
+        _,view=create("view")
+        photo,=json.loads(send("/guest-api/info",view))["photos"]
+        self.assertTrue(send("/guest-api/preview/"+photo,view).startswith(b"\xff\xd8"))
+        send("/api/login",upload,json.dumps(dict(user="owner",password=PASSWORD)).encode(),403)
+        send("/admin/remote-access",view,status=403)
+        self.change("stop")
+        send("/guest-api/info",view,status=403)
     def test_connector(self):
         self.assertFalse(self.api('status')['remote']['available'])
         self.setup_connector()

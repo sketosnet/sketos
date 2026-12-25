@@ -57,6 +57,16 @@ Use a separate, already claimed test household for initial verification. Keep re
 4. Open the private HTTPS link created in guided setup and save your public hostname without the scheme or path.
 5. Verify Cloudflare Universal SSL is active. Block plaintext HTTP and incoming copies of `X-Hearth-Edge` and `X-Hearth-Device` for this hostname on all paths. Set `X-Hearth-Edge` to the private edge value using an HTTPS-only request transform scoped to that exact hostname. Bypass caching on the entire hostname. Do not route a Worker or any alternate hostname to the origin. Keep the edge key private. The application checks the hostname, edge header, origin and passkey session.
 
+## Guest photo links
+
+[Guest links](photos-import.md#collecting-photos-without-accounts) allow a
+specific album to receive pictures or share reviewed previews without a member
+sign-in. These optional links grant no account or console access. A guest page
+reads the secret from the link fragment and sends it in a request header to
+the guest endpoints. Keep request headers out of logs. Cloudflare processes
+guest uploads, including any location metadata in originals, and can see
+guest access headers. Revoke links in Photos when the event ends.
+
 ## Publish and test
 
 After reviewing the policy, start the tunnel from Sketos. The connector receives an exact hostname route to a dedicated ephemeral loopback port and a catch-all 404. For manual setup only, create a proxied CNAME to `<tunnel-UUID>.cfargotunnel.com` for that hostname. Use [Cloudflare's DNS instructions](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/dns/). The browser's HTTPS session ends at Cloudflare. Cloudflare can inspect content. Its connection to the connector is encrypted. The last hop uses HTTP on the Mini's loopback interface. The existing .local address remains HTTP.

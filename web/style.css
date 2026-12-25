@@ -534,6 +534,13 @@ legend{margin-bottom:.6em;padding:0}
 .photos-menu button:hover{background:var(--paper);text-decoration:none}
 .photos-menu .collection-label{min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.25}
 .photos-menu .collection-count{display:block;margin-top:.16rem;font-size:.8rem;font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums}
+.photo-guest,.photo-guest-link{display:grid;gap:.75rem;clear:both}
+.photo-guest .warning{margin:0}
+.photo-guest-content>.text{margin-bottom:.4rem}
+.photo-guest-link{gap:.55rem;padding-block:1rem;border-top:1px solid var(--line)}
+.photo-guest-active{color:var(--accent);font-size:.9em}
+.photo-guest-link .app-controls>.btn:first-child{flex:auto}
+.photo-guest-link .app-controls:last-child{justify-content:space-between;font-size:.94em}
 .photos-links{min-height:7rem}
 .photos-tools:not(:empty){padding-top:.4rem;margin-top:.4rem;border-top:1px solid var(--line)}
 .scan-banner,div.scan-status{margin-block:1rem}
