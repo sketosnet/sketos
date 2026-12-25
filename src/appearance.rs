@@ -12,9 +12,10 @@ use tempfile::NamedTempFile;
 #[derive(Default, Clone, Copy, Deserialize, Serialize, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Accent {
-    Purple,
     #[default]
+    Cobalt,
     Green,
+    Purple,
 }
 #[derive(Default, Clone, Copy, Deserialize, Serialize, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]

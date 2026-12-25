@@ -10,6 +10,19 @@ mkdir "$input"
 cp "$first" "$second" "$input/"
 key=$(gpg --batch --with-colons --list-keys ci@example.invalid | awk -F: '$1=="fpr" {print $10; exit}')
 bash packaging/linux/publish-repository.sh "$input" "$output" "$key"
+for suite in stable dev; do
+    repo="$output"
+    if [[ $suite == dev ]]; then
+        repo="$output-dev"
+        bash packaging/linux/publish-repository.sh "$input" "$repo" "$key" dev
+    fi
+    signed="$repo/dists/$suite/InRelease"
+    gpgv --keyring "$repo/sketos-archive-keyring.gpg" "$signed"
+    [[ $(grep -c '^Valid-Until: ' "$signed") == 1 ]]
+    expiry=$(date -u -d "$(sed -n 's/^Valid-Until: //p' "$signed")" +%s)
+    issued=$(date -u -d "$(sed -n 's/^Date: //p' "$signed")" +%s)
+    (( expiry - issued >= 14*86400 - 60 && expiry - issued <= 14*86400 + 60 ))
+done
 sudo cp -R "$output" /var/tmp/hearth-apt-fixture
 sudo chmod -R a+rX /var/tmp/hearth-apt-fixture
 sourcefile=/etc/apt/sources.list.d/hearth-ci.sources

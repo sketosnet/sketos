@@ -1,12 +1,16 @@
 "use strict";
 
-const defaults={accent:"green",density:"normal"};
+const accents=["cobalt","green","purple"];
+const defaults={accent:"cobalt",density:"normal"};
 function keyboardFocusPreference(){
   try{return !state?.user||localStorage.getItem("hearth.keyboard-focus."+state.user)!=="off";}catch{return true;}
 }
-function displayName(value){return value.charAt(0).toUpperCase()+value.slice(1);}
+function displayName(value){
+  if(value==="cobalt")return "Cobalt & Copper";
+  return value.charAt(0).toUpperCase()+value.slice(1);
+}
 function applyAppearance(choice=defaults,root=document.documentElement){
-  root.dataset.accent=choice.accent==="purple"?"purple":"green";
+  root.dataset.accent=accents.includes(choice.accent)?choice.accent:defaults.accent;
   root.dataset.density=["comfy","tight"].includes(choice.density)?choice.density:"normal";
   root.dataset.focusOutline=(choice.focusOutline??keyboardFocusPreference())?"on":"off";
 }
@@ -24,7 +28,7 @@ function appearancePanel(){
     applyAppearance(next,box);
   };
   for(const [name,caption,options] of [
-    ["accent","Accent color",["green","purple"]],
+    ["accent","Accent color",accents],
     ["density","Display density",["comfy","normal","tight"]]
   ]){
     const group=el("fieldset"),choices=el("div","choices");
