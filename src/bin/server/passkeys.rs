@@ -7,10 +7,23 @@ use webauthn_rs::prelude::*;
 #[derive(Default)]
 pub(super) struct Keys {
     pending: HashMap<String, (Instant, String, bool, Ceremony)>,
-    invitations: HashMap<String, (Instant, String, String, String, Option<String>)>,
+    invitations: HashMap<String, Invitation>,
+}
+struct Invitation {
+    created: Instant,
+    name: String,
+    target: String,
+    binding: String,
+    existing: Option<String>,
+    admin_setup: bool,
 }
 enum Ceremony {
     Login(DiscoverableAuthentication, Option<String>),
+    // A successful first factor grants no account access on its own.
+    AdminUnlock {
+        binding: String,
+        enrollment: Option<(String, EnrolledKey)>,
+    },
     Register(PasskeyRegistration, String, String, String, bool),
 }
 
@@ -31,11 +44,17 @@ impl Service {
     }
 
     fn invitation(&self, code: &str, origin: &str) -> Result<String> {
-        let (_, name, target, binding, existing) =
-            self.keys.invitations.get(code).ok_or(Forbidden)?;
+        let Invitation {
+            name,
+            target,
+            binding,
+            existing,
+            admin_setup,
+            ..
+        } = self.keys.invitations.get(code).ok_or(Forbidden)?;
         if target != origin
             || self.core.session_binding(self.core.admin()).as_ref() != Some(binding)
-            || name == self.core.admin()
+            || *admin_setup != (name == self.core.admin())
             || self.core.session_binding(name) != *existing
             || self.core.enrolled_keys(name).is_some() != existing.is_some()
         {
@@ -43,6 +62,79 @@ impl Service {
         }
         Ok(name.clone())
     }
+    fn admin_challenge(
+        &mut self,
+        origin: &str,
+        enrollment: Option<(String, EnrolledKey)>,
+    ) -> Result<Value> {
+        if origin != format!("https://{}", self.remote.hostname()) {
+            return Err(Forbidden);
+        }
+        let binding = self
+            .core
+            .session_binding(self.core.admin())
+            .ok_or(Forbidden)?;
+        let ticket = core::token()?;
+        let registering = enrollment.is_some();
+        self.keys.pending.insert(
+            ticket.clone(),
+            (
+                Instant::now(),
+                origin.to_owned(),
+                false,
+                Ceremony::AdminUnlock {
+                    binding,
+                    enrollment,
+                },
+            ),
+        );
+        Ok(json!({"adminUnlock":ticket, "registering":registering}))
+    }
+
+    fn unlock_admin(&mut self, origin: &str, ticket: &str, password: &str) -> Result<Value> {
+        // Spend the challenge before checking the password, even on failure.
+        let Some((
+            _,
+            expected,
+            false,
+            Ceremony::AdminUnlock {
+                binding,
+                enrollment,
+            },
+        )) = self.keys.pending.remove(ticket)
+        else {
+            return Err(Forbidden);
+        };
+        let admin = self.core.admin().to_owned();
+        let rp = self.remote.hostname().to_owned();
+        if expected != origin
+            || origin != format!("https://{rp}")
+            || self.core.session_binding(&admin) != Some(binding)
+        {
+            return Err(Forbidden);
+        }
+        if let Some((code, _)) = &enrollment {
+            if self.invitation(code, origin)? != admin {
+                return Err(Forbidden);
+            }
+        }
+        if let Err(error) = self.verify(&admin, password, true) {
+            hearth::diagnostics::write(
+                "server",
+                "WARN",
+                format_args!("Remote admin unlock rejected"),
+            );
+            return Err(error);
+        }
+        if let Some((code, key)) = enrollment {
+            self.keys.invitations.remove(&code);
+            self.core.enroll_key(&admin, key, false)?;
+        }
+        let auth = self.issue_session(admin, Some(rp), true)?;
+        hearth::diagnostics::write("server", "INFO", format_args!("Remote admin signed in"));
+        Ok(auth)
+    }
+
     pub(super) fn passkey(&mut self, action: &str, bearer: &str, p: Input) -> Result<Value> {
         if self.core.system_accounts() || self.core.needs_claim() {
             return Err(Forbidden);
@@ -52,14 +144,17 @@ impl Service {
             .retain(|_, (t, ..)| t.elapsed().as_secs() < 120);
         self.keys
             .invitations
-            .retain(|_, (t, ..)| t.elapsed().as_secs() < 900);
+            .retain(|_, invite| invite.created.elapsed().as_secs() < 900);
         let actor = self
             .sessions
             .get(bearer)
             .map(|s| s.user.clone())
             .filter(|u| self.core.active(u));
         if action == "passkey-invite" {
-            if p.public || actor.as_deref() != Some(self.core.admin()) {
+            if p.public
+                || actor.as_deref() != Some(self.core.admin())
+                || self.sessions.get(bearer).is_some_and(|s| s.remote_admin)
+            {
                 return Err(Forbidden);
             }
             let admin = self.core.admin().to_owned();
@@ -67,43 +162,60 @@ impl Service {
             let target = self.remote.status();
             if target["running"] != true {
                 return Err(Invalid(
-                    "Start the secured tunnel before inviting a member.",
+                    "Start the secured tunnel before setting up a public passkey.",
                 ));
             }
-            let existing = self.core.session_binding(&p.user);
-            if !core::valid_id(&p.user) || p.user == admin {
-                return Err(Invalid(
-                    "Choose a valid member username. Administrator access stays local.",
-                ));
-            }
-            if p.operation == "existing" {
-                if existing.is_none() || !self.core.active(&p.user) {
-                    return Err(Invalid("Choose an active member account."));
+            let admin_setup = p.operation == "admin";
+            let name = if admin_setup {
+                if !p.user.is_empty() {
+                    return Err(Forbidden);
                 }
-            } else if self.core.enrolled_keys(&p.user).is_some() {
+                admin.clone()
+            } else {
+                if !core::valid_id(&p.user) || p.user == admin {
+                    return Err(Invalid("Choose a valid member username."));
+                }
+                p.user
+            };
+            let existing = self.core.session_binding(&name);
+            if admin_setup || p.operation == "existing" {
+                if existing.is_none() || !self.core.active(&name) {
+                    return Err(Invalid("Choose an active account."));
+                }
+            } else if self.core.enrolled_keys(&name).is_some() {
                 return Err(Invalid(
                     "That username is taken. Select Existing member to add a passkey.",
                 ));
             }
             let url = format!("https://{}", target["hostname"].as_str().ok_or(Forbidden)?);
-            self.keys.invitations.retain(|_, (_, u, ..)| u != &p.user);
+            self.keys
+                .invitations
+                .retain(|_, invite| invite.name != name);
             if self.keys.invitations.len() >= 32 {
                 return Err(Busy);
             }
             let code = core::token()?;
             self.keys.invitations.insert(
                 code.clone(),
-                (
-                    Instant::now(),
-                    p.user,
-                    url.clone(),
-                    self.core.session_binding(&admin).ok_or(Forbidden)?,
+                Invitation {
+                    created: Instant::now(),
+                    name,
+                    target: url.clone(),
+                    binding: self.core.session_binding(&admin).ok_or(Forbidden)?,
                     existing,
-                ),
+                    admin_setup,
+                },
             );
-            return Ok(json!({"url":format!("{url}/#join={code}")}));
+            let fragment = if admin_setup { "join-admin" } else { "join" };
+            return Ok(json!({"url":format!("{url}/#{fragment}={code}")}));
         }
         let origin = p.origin.ok_or(Forbidden)?;
+        if action == "passkey-unlock" {
+            if !p.public {
+                return Err(Forbidden);
+            }
+            return self.unlock_admin(&origin, &p.ticket, &p.current_password);
+        }
         let url = Url::parse(&origin).map_err(|_| Forbidden)?;
         let related = match action {
             "passkey-login" | "passkey-password" => p.operation == "home",
@@ -148,6 +260,9 @@ impl Service {
             self.verify(&user, &p.current_password, true)?;
             self.core.clear_keys(&user)?;
             self.keys.pending.clear();
+            self.keys
+                .invitations
+                .retain(|_, invite| invite.name != user);
             self.revoke(&user, Some(bearer));
             return Ok(json!({}));
         }
@@ -158,6 +273,7 @@ impl Service {
                 return Err(Forbidden);
             }
             match challenge {
+                Ceremony::AdminUnlock { .. } => return Err(Forbidden),
                 Ceremony::Login(state, set_password) => {
                     let response = serde_json::from_value(p.credential).map_err(|_| Forbidden)?;
                     let (handle, _) = auth
@@ -169,9 +285,7 @@ impl Service {
                         .key_owner(rp, &handle)
                         .ok_or(Forbidden)?
                         .to_owned();
-                    if !self.core.active(&user)
-                        || ((related || p.public) && user == self.core.admin())
-                    {
+                    if !self.core.active(&user) || (related && user == self.core.admin()) {
                         return Err(Forbidden);
                     }
                     let item = self
@@ -197,6 +311,12 @@ impl Service {
                             },
                         )?;
                     }
+                    if p.public && user == self.core.admin() {
+                        if set_password.is_some() {
+                            return Err(Forbidden);
+                        }
+                        return self.admin_challenge(&origin, None);
+                    }
                     if let Some(binding) = set_password {
                         if actor.as_ref() != Some(&user) || sessions::digest(bearer) != binding {
                             return Err(Forbidden);
@@ -219,13 +339,20 @@ impl Service {
                     let key = auth
                         .finish_passkey_registration(&response, &state)
                         .map_err(|_| Forbidden)?;
+                    let key = EnrolledKey {
+                        rp: rp.into(),
+                        handle,
+                        credential: json!(key),
+                    };
+                    if new && user == self.core.admin() {
+                        if !p.public {
+                            return Err(Forbidden);
+                        }
+                        return self.admin_challenge(&origin, Some((binding, key)));
+                    }
                     self.core.enroll_key(
                         &user,
-                        EnrolledKey {
-                            rp: rp.into(),
-                            handle,
-                            credential: json!(key),
-                        },
+                        key,
                         new && self.core.enrolled_keys(&user).is_none(),
                     )?;
                     if new {

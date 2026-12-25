@@ -136,6 +136,7 @@ impl IntoResponse for Failure {
 }
 
 type Result<T> = std::result::Result<T, Failure>;
+const REMOTE_ADMIN_LIMIT: Duration = Duration::from_secs(15 * 60);
 struct Session {
     id: String,
     ip: Option<std::net::IpAddr>,
@@ -146,6 +147,7 @@ struct Session {
     last_active: Instant,
     last_active_at: u64,
     public_rp: Option<String>,
+    remote_admin: bool,
     keep_signed_in: bool,
     binding: Option<String>,
 }
@@ -154,7 +156,16 @@ impl Session {
         self.last_active = Instant::now();
         self.last_active_at = sessions::seconds();
     }
+    fn add_admin_status(&self, result: &mut Value) {
+        if self.remote_admin {
+            result["remoteAdmin"] = json!(true);
+            result["adminSecondsLeft"] = json!(REMOTE_ADMIN_LIMIT.as_secs().saturating_sub(self.started.elapsed().as_secs()));
+        }
+    }
     fn expired(&self, minutes: u32) -> bool {
+        if self.remote_admin && self.started.elapsed() >= REMOTE_ADMIN_LIMIT {
+            return true;
+        }
         !self.keep_signed_in
             && minutes != 0
             && self.last_active.elapsed() >= Duration::from_secs(u64::from(minutes) * 60)
@@ -431,6 +442,13 @@ impl Service {
         self.issue_for(user, None)
     }
     fn issue_for(&mut self, user: String, public_rp: Option<String>) -> Result<Value> {
+        self.issue_session(user, public_rp, false)
+    }
+
+    fn issue_session(&mut self, user: String, public_rp: Option<String>, remote_admin: bool) -> Result<Value> {
+        if remote_admin != (user == self.core.admin() && public_rp.is_some()) {
+            return Err(Failure::Forbidden);
+        }
         let key = core::token()?;
         if self.sessions.len() >= 128
             && let Some(oldest) = self
@@ -457,11 +475,14 @@ impl Service {
                 last_active: Instant::now(),
                 last_active_at: sessions::seconds(),
                 public_rp,
+                remote_admin,
                 keep_signed_in: false,
             },
         );
         self.sessions.persist()?;
-        Ok(json!({"token":key}))
+        let mut result = json!({"token":key});
+        self.sessions.get(&key).ok_or(Failure::Denied)?.add_admin_status(&mut result);
+        Ok(result)
     }
 
     fn revoke_app(&mut self, app: App) {
@@ -842,19 +863,30 @@ impl Service {
         }
         Ok((catalog, actor))
     }
-    pub(super) fn public_session(&self, key: &str) -> bool {
-        let session = self.sessions.get(key).or_else(|| {
+    fn credential_session(&self, key: &str) -> Option<&Session> {
+        self.sessions.get(key).or_else(|| {
             self.scopes.get(key).and_then(|scope| self.sessions.get(&scope.session))
-        });
-        session.is_some_and(|s| s.user != self.core.admin()
-            && s.public_rp.as_deref() == Some(self.remote.hostname())
-            && !s.expired(self.core.logout_minutes()) && self.core.active(&s.user))
+        })
+    }
+    pub(super) fn remote_admin_credential(&self, key: &str) -> bool {
+        self.credential_session(key).is_some_and(|s| s.remote_admin)
+    }
+    pub(super) fn public_admin(&self, key: &str) -> bool {
+        self.sessions.get(key).is_some_and(|s| s.remote_admin) && self.public_session(key)
+    }
+    pub(super) fn public_session(&self, key: &str) -> bool {
+        self.credential_session(key).is_some_and(|s| {
+            s.public_rp.as_deref() == Some(self.remote.hostname())
+                && !s.expired(self.core.logout_minutes()) && self.core.active(&s.user)
+                && s.remote_admin == (s.user == self.core.admin())
+                && (!s.remote_admin || (s.binding.is_some() && s.binding == self.core.session_binding(&s.user)))
+        })
     }
 
     pub(super) fn member_request(&self, action: &str, key: &str, p: &Input) -> bool {
         if self.core.needs_claim() || self.core.system_accounts() { return false; }
         match action {
-            "passkey-login" | "passkey-finish" => true,
+            "passkey-login" | "passkey-finish" | "passkey-unlock" => true,
             "passkey-register" => !p.invitation.is_empty(),
             "browser-session" => true, // 401 for stale or local cookies
             "login" | "account-mode" | "claim" | "setup" | "dev-network" | "remote"
@@ -872,6 +904,7 @@ impl Service {
         use Failure::*;
         self.core.check_identity()?;
         self.expire();
+        if !p.public && self.remote_admin_credential(bearer) {return Err(Forbidden);}
         if action.starts_with("passkey-"){return self.passkey(action,bearer,p)}
         if action == "account-mode" {
             return Ok(json!({"system":native::configured()}));
@@ -977,8 +1010,15 @@ impl Service {
         if !self.core.active(&user) {
             return Err(Denied);
         }
+        let session = self.sessions.get(bearer).ok_or(Denied)?;
         if action == "browser-session" {
-            return Ok(json!({"token":bearer}));
+            let mut result = json!({"token":bearer});
+            session.add_admin_status(&mut result);
+            return Ok(result);
+        }
+        if session.remote_admin && matches!(action, "keep-session" | "change-password"
+            | "revoke-others" | "revoke-session" | "sessions") {
+            return Err(Forbidden);
         }
         if matches!(action, "session-activity" | "keep-session") {
             let current = self.sessions.get_mut(bearer).ok_or(Denied)?;
@@ -1086,6 +1126,7 @@ impl Service {
         }
         if action == "status" {
             let mut result = self.core.status(&user)?;
+            session.add_admin_status(&mut result);
             result["systemAccounts"] = json!(self.core.system_accounts());
             result["logoutMinutes"] = json!(self.core.logout_minutes());
             result["keepSignedIn"] = json!(self.sessions.get(bearer).ok_or(Denied)?.keep_signed_in);
@@ -1120,10 +1161,12 @@ impl Service {
             }
             result["sessions"] = json!(self.sessions.values().filter(|s| s.user == user).count());
             if user == self.core.admin() {
-                result["remote"] = self.remote.status();
-                result["httpsSetup"] = self.lan.status();
-                result["schedule"] = self.schedule.status(&self.core);
-                result["bundles"] = json!(self.core.bundles().ok());
+                if !session.remote_admin {
+                    result["remote"] = self.remote.status();
+                    result["httpsSetup"] = self.lan.status();
+                    result["schedule"] = self.schedule.status(&self.core);
+                    result["bundles"] = json!(self.core.bundles().ok());
+                }
                 result["uptime"] = json!(self.start.elapsed().as_secs());
                 result["os"] = json!(std::env::consts::OS);
                 result["arch"] = json!(std::env::consts::ARCH);
@@ -1133,6 +1176,13 @@ impl Service {
             return Ok(result);
         }
         if user != self.core.admin() {
+            return Err(Forbidden);
+        }
+        // Remote administration is for routine monitoring and media management.
+        // New privileged server operations stay private unless explicitly enabled.
+        if session.remote_admin && !matches!(action, "performance" | "storage" | "rescan"
+            | "storage-usage" | "measure-storage" | "operations" | "logs"
+            | "set-photo-background" | "cancel-operation" | "resume-operation") {
             return Err(Forbidden);
         }
         if action == "local-https" {
@@ -1159,7 +1209,11 @@ impl Service {
             if p.operation == "status" { return Ok(self.remote.status()); }
             self.verify(&user, &p.current_password, true)?;
             if p.operation=="authorize" {return self.remote.authorize(p.hostname.as_deref());}
-            if p.operation=="stop" {self.keys=Default::default();}
+            if p.operation=="stop" {
+                self.keys=Default::default();
+                self.sessions.retain(|_, session| !session.remote_admin);
+                self.expire();
+            }
             if p.operation=="provision" {return Ok(json!({}));}
             return self.remote.change(&p.operation, p.hostname.as_deref().unwrap_or_default(), &p.name);
         }
@@ -1450,6 +1504,31 @@ fn password_length(value: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_admin_has_absolute_expiry_and_never_persists() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("core");
+        Core::initialize(&root)?;
+        let mut core = Core::open(&root)?;
+        core.claim("Home", "admin", &core::token()?)?;
+        let mut svc = Service::new(core, false)?;
+        let rp = Some("photos.example.org".to_owned());
+        assert!(svc.issue_for("admin".into(), rp.clone()).is_err());
+        let result = svc.issue_session("admin".into(), rp, true).ok().unwrap();
+        let token = result["token"].as_str().unwrap();
+        assert_eq!(result["remoteAdmin"], true);
+        assert!(!sessions::Sessions::open(&svc.core).contains_key(token));
+        assert!(svc.call("status", token, Input::default()).is_err());
+        let session = svc.sessions.get_mut(token).unwrap();
+        assert!(!session.expired(0));
+        session.started -= REMOTE_ADMIN_LIMIT;
+        session.touch();
+        assert!(session.expired(0));
+        svc.expire();
+        assert!(!svc.sessions.contains_key(token));
+        Ok(())
+    }
 
     #[test]
     fn session_idle_default_activity_and_override() -> anyhow::Result<()> {

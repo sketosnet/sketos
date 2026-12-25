@@ -141,6 +141,9 @@ fn dispatch(host: Host, token: &str, action: &str, p: Input) -> Result<Response,
         service::Failure::Denied => (StatusCode::UNAUTHORIZED, "Sign in again.").into_response(),
         _ => (StatusCode::FORBIDDEN, "Access denied.").into_response(),
     })?;
+    if host.remote && matches!(action, "naming" | "save-naming" | "scan" | "folders") {
+        return Err(StatusCode::FORBIDDEN.into_response());
+    }
     if matches!(action, "guest-links" | "guest-create" | "guest-revoke") {
         return guest::manage(&host, &mut s, &actor, action, &p.album, &p.kind);
     }

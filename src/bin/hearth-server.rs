@@ -146,6 +146,11 @@ fn private_https_requires_an_unambiguous_authority() {
     assert!(!check("http://setup.example.org:8443/", &[]));
 }
 
+fn browser_key<'a>(headers: &'a HeaderMap, prefix: &str) -> Option<&'a str> {
+    headers.get(header::COOKIE)?.to_str().ok()?.split(';')
+        .find_map(|part| part.trim().strip_prefix(prefix))
+}
+
 async fn guard(State(host): State<Host>, mut req: Request, next: Next) -> Response {
     let h = req.headers();
     if let Some(ip)=host.lan {
@@ -170,8 +175,15 @@ async fn guard(State(host): State<Host>, mut req: Request, next: Next) -> Respon
         }
         let h=req.headers();
         let path=req.uri().path();
-        if path.starts_with("/admin/") || matches!(path, "/admin"|"/health")
-            || !host.playback_lock().is_ok_and(|mut service| {
+        if path == "/health" || !host.playback_lock().is_ok_and(|mut service| {
+                if path == "/admin" || path.starts_with("/admin/") {
+                    let view = matches!(path, "/admin" | "/admin/overview" | "/admin/performance"
+                        | "/admin/storage" | "/admin/import" | "/admin/activity" | "/admin/logs" | "/admin/updates");
+                    if !view || req.method() != axum::http::Method::GET
+                        || !browser_key(h, "__Host-hearth-browser=").is_some_and(|key| service.public_admin(key)) {
+                        return false;
+                    }
+                }
                 let mut auth = h.get_all(header::AUTHORIZATION).iter();
                 let allowed = auth.next().is_none_or(|v| v.to_str().ok()
                     .and_then(|s| s.strip_prefix("Bearer "))
@@ -186,6 +198,15 @@ async fn guard(State(host): State<Host>, mut req: Request, next: Next) -> Respon
     } else if h.get(header::HOST).and_then(|v| v.to_str().ok()) != Some(&host.addr)
         || h.get(header::ORIGIN)
             .is_some_and(|v| v.as_bytes() != format!("http://{}", host.addr).as_bytes())
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    // Remote administrator credentials (including app scopes) cannot be
+    // replayed against a private listener to gain unrestricted privileges.
+    if !host.remote
+        && let Some(key) = req.headers().get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok()).and_then(|s| s.strip_prefix("Bearer "))
+        && !host.playback_lock().is_ok_and(|s| !s.remote_admin_credential(key))
     {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -245,20 +266,12 @@ async fn api(
     if action == "dev-network" && !network_local {
         return StatusCode::FORBIDDEN.into_response();
     }
-    // The cookie is used only for the same-origin session bootstrap. Other
+    // The cookie gates remote admin shell navigation and same-origin bootstrap. Other
     // endpoints continue to require explicit bearer or app-scoped credentials.
     let remote = host.remote;
     let secure = remote || host.lan.is_some();
     let prefix = if secure { "__Host-hearth-browser=" } else { "hearth-browser=" };
-    let browser_cookie = headers
-        .get(header::COOKIE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| {
-            v.split(';')
-                .find_map(|part| part.trim().strip_prefix(prefix))
-        })
-        .unwrap_or("")
-        .to_owned();
+    let browser_cookie = browser_key(&headers, prefix).unwrap_or("").to_owned();
     let mut bearer = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -282,12 +295,12 @@ async fn api(
         }
     };
     if action=="local-https" && params.operation=="strict" && (host.lan.is_none() || !matches!(host.addr.as_str(),"hearth.local:8443"|"sketos.local:8443")){return StatusCode::FORBIDDEN.into_response()}
+    params.public = remote;
     if action.starts_with("passkey-") {
         if !secure && action!="passkey-invite" {return StatusCode::FORBIDDEN.into_response()}
         let Some(origin)=headers.get(header::ORIGIN).and_then(|o|o.to_str().ok()) else{return StatusCode::FORBIDDEN.into_response()};
         // The guard has already checked the exact TLS origin and Host.
         params.origin=Some(origin.to_owned());
-        params.public=remote;
     }
     let agent = headers
         .get(header::USER_AGENT)
@@ -342,7 +355,7 @@ async fn api(
             }
             body
         });
-        if matches!(action.as_str(), "claim" | "login" | "passkey-finish")
+        if matches!(action.as_str(), "claim" | "login" | "passkey-finish" | "passkey-unlock")
             && let Ok(body) = &result
             && let Some(token) = body["token"].as_str()
         {
@@ -355,8 +368,9 @@ async fn api(
     let clear = || format!("{prefix}; {attributes}; Max-Age=0");
     match result {
         Ok(Ok(body)) => {
-            let cookie=if matches!(cookie_action.as_str(),"claim"|"login"|"passkey-finish"|"browser-session"){
-                body["token"].as_str().map(|token|format!("{prefix}{token}; {attributes}; Max-Age=31536000"))
+            let cookie=if matches!(cookie_action.as_str(),"claim"|"login"|"passkey-finish"|"passkey-unlock"|"browser-session"){
+                let ttl = body["adminSecondsLeft"].as_u64().unwrap_or(31536000);
+                body["token"].as_str().map(|token|format!("{prefix}{token}; {attributes}; Max-Age={ttl}"))
             }else if cookie_matches&&matches!(cookie_action.as_str(),"logout"|"change-password"){
                 Some(clear())
             }else{None};
@@ -735,6 +749,15 @@ async fn main() -> Result<()> {
                 (
                     [(header::CONTENT_TYPE, "text/javascript")],
                     web_asset("music.js", include_str!("../../web/music.js")),
+                )
+            }),
+        )
+        .route(
+            "/drop.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    web_asset("drop.js", include_str!("../../web/drop.js")),
                 )
             }),
         )

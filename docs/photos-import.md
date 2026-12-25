@@ -9,6 +9,15 @@ Use Select Photos with clicks, Shift-click ranges or dragging, then Add to Space
 Adding a Space keeps the original in place. Removing a tag leaves other
 Spaces intact. Photos from server scans remain in Everyone.
 
+## Uploading from your device
+
+Open **Photos → ☰ → Upload**. Drag photos, videos or folders onto the form.
+Drop more items one at a time or use the picker to add to the same list.
+Review the destination and remove any unwanted items before choosing **Upload**.
+Sketos reads subfolders and groups companion files with media in their source
+folder. The list shows skipped items. Use **Files** for documents and other
+unsupported formats. Sketos does not send skipped items there automatically.
+
 ## Finding albums
 
 Open **Photos → ☰ → Albums**. This list includes your private albums and
@@ -70,7 +79,7 @@ Anyone it is forwarded to can use it until it expires or you revoke it.
 
 ## Adding photos
 
-- **Scan** is for administrators. Finish copying first. Choose All Photos
+- Start a **Scan** as an administrator on the private console. Finish copying first. Choose All Photos
   or any folder below it. Review the naming preview and duplicate switch.
   **Scan this folder** saves these settings for future imports. The picker loads one
   directory at a time and remembers the last selection in this browser.

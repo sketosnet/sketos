@@ -85,6 +85,9 @@ form>.btn{margin-top:.35em;font-size:1em}
 /* Everyday and management navigation */
 .topbar{container:header / inline-size;border-bottom:1px solid var(--line);background:var(--surface);position:sticky;top:0;z-index:2}
 .top-inner,.shell{margin:auto;padding-inline:var(--margin)}
+.remote-admin{--header:6.35rem}
+.remote-admin .top-inner{min-height:4.5rem}
+#admin-countdown{display:grid;place-items:center;min-height:1.85rem;background:var(--soft);color:var(--accent);font-size:.85rem;font-variant-numeric:tabular-nums;font-weight:600}
 .top-inner{display:flex;min-height:var(--header);gap:1.5em;align-items:center;padding-block:.35rem}
 .brand{font-size:1.28em;letter-spacing:-.04em;font-weight:700;gap:.42em}
 .brand i{font-size:1.08em}
@@ -497,7 +500,7 @@ legend{margin-bottom:.6em;padding:0}
 .photos-app .photo-open .photo-thumb{object-fit:cover}
 .timeline .select-trigger{margin:0;font-size:.9rem;min-width:9rem;border-radius:.45rem}
 .timeline .photos-grid{grid-template-columns:repeat(auto-fill,minmax(10.8rem,1fr));gap:clamp(3px,.3vw,6px);margin-top:1rem}
-.timeline .empty{grid-column:1/-1}
+.timeline .empty{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:.6rem}
 .timeline .photo-card{position:relative;isolation:isolate;container-type:inline-size;border:0;border-radius:4px}
 .photo-month{position:absolute;z-index:1;top:5%;left:5%;max-width:90%;pointer-events:none;display:block;margin:0;padding:.32em .6em;border-radius:.45em;background:rgba(14,20,22,.72);color:white;backdrop-filter:blur(8px);font:600 clamp(.68rem,8cqi,.875rem)/1.25 system-ui;letter-spacing:0}
 .timeline .photo-open{position:relative;display:block;aspect-ratio:1}
@@ -1230,3 +1233,36 @@ textarea[aria-label="Signed PEM certificate"]{width:100%;font:inherit}
 .drive-picker p{margin:.15rem 0}
 .import-history-title{margin:2rem 0 .65rem;font-size:1.1rem}
 body[data-page="Import"] .activity-job-actions{white-space:normal}
+
+/* Files and Photos share one local selection until the user submits it. */
+.drop-queue{display:grid;grid-template-columns:minmax(0,1fr);gap:calc(.55 * var(--space))}
+#dialog.photos-pane:has(.drop-queue) .dialog-tools{position:static}
+#dialog.photos-pane:has(.drop-queue) form>.control-switch{margin:0}
+#dialog.photos-pane:has(.drop-queue) form>.primary{position:sticky;bottom:0;box-shadow:0 0 0 .4rem var(--surface)}
+#dialog.photos-pane:has(.drop-queue) :is(.photo-back,#modal-title){margin-bottom:.25rem}
+.drop-queue small{margin:0}
+.drop-queue legend{margin-bottom:calc(.4 * var(--space))}
+.drop-target{display:grid;gap:calc(.6 * var(--space));padding:var(--space);background:var(--paper);border:2px dashed var(--edge);border-radius:.8rem}
+.drop-queue.dragging .drop-target{background:var(--soft);border-color:var(--accent)}
+.drop-controls,.drop-summary,.drop-list li{display:flex;align-items:center;gap:calc(.65 * var(--space))}
+.drop-controls{flex-wrap:wrap;align-items:end}
+.drop-controls .control-select{flex:1 1 9rem}
+.drop-controls .control-label{display:none}
+.drop-picker{display:flex;align-items:center;justify-content:center;flex:1 1 auto;position:relative;overflow:hidden;min-height:var(--tap);cursor:pointer;border-radius:.65em}
+.drop-picker input{position:absolute;inset:0;height:100%;margin:0;opacity:0;cursor:pointer}
+.drop-picker:focus-within{outline:3px solid var(--focus);outline-offset:3px}
+.drop-summary{justify-content:space-between}
+.drop-summary .text{flex:none}
+.drop-errors:empty,.drop-destination:empty{display:none}
+.drop-errors{display:grid;gap:.3em;background:var(--caution);color:var(--warn);padding:calc(.7 * var(--space));border-radius:.6rem;font-size:.88rem}
+.drop-list{margin:0;padding:0;list-style:none;max-height:min(30vh,17rem);overflow-y:auto;overscroll-behavior:contain;border-block:1px solid var(--line)}
+.drop-list li{padding-block:calc(.25 * var(--row));font-size:.92em}
+.drop-list li+li{border-top:1px solid var(--line)}
+.drop-list li>div{flex:1}
+.drop-preview{width:var(--tap);height:var(--tap);border-radius:.45em;overflow:hidden;background:var(--paper);color:var(--muted)}
+.drop-preview canvas{width:100%;height:100%}
+.drop-details{font-size:.88em}
+[data-density=tight] .drop-list li{padding-block:.12rem}
+[data-density=tight] .drop-preview{width:2rem;height:2rem}
+.drop-destination{color:var(--accent)}
+.drop-list button:focus-visible{outline-offset:-3px}

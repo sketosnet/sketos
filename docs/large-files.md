@@ -6,6 +6,11 @@ loading the whole original into memory. Small existing Files records (up to
 
 ## Use Files
 
+Drop files or folders into an upload form, then add more or remove individual
+items before confirming. Shared Files keeps the folder hierarchy and accepts
+files up to 4 MiB each. Personal Files imports folder contents into a flat list
+and supports larger files. Check the destination before uploading.
+
 - **Import file** uploads large files in 4 MiB chunks. **Transfers** resumes a
   paused upload after selecting the same source file (matching its original name, size and timestamp, independently of its display name), retries verification, or
   cancels an unfinished operation. Server restarts preserve committed offsets.

@@ -12,6 +12,7 @@ const firstParty={
   mail:{name:"Mail",create:"New draft",title:"Subject",body:"Message",description:"Import .eml messages and write private drafts. Local only.",fields:[["to","Recipient","email"]],path:"M3 5h18v14H3zM3 6l9 7 9-7"}
 };
 function appSettings(id,openSettings=title=>show(title,"settings")) {
+  if(state.remoteAdmin)return;
   const app=firstParty[id],enabled=state.apps.includes(id),installed=state.disabled.includes(id)||enabled;
   openSettings(app.name+" settings");
   panel.append(el("p","hint",id==="photos"?"Scans add files to the shared library. Uploads are private by default.":app.description));
@@ -64,6 +65,7 @@ function discogsLink(url,label){
   const link=el("a","text",label);link.href=url;link.target="_blank";link.rel="noopener";return link;
 }
 async function musicDiscogsSettings(section){
+  if(state.remoteAdmin){section.remove();return;}
   let key=(await request("launch",{app:"music"})).token;
   async function call(action,data={},retry=true){
     const response=await fetch("/music-api",{method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},body:JSON.stringify({action,personal:true,...data})});
@@ -91,6 +93,7 @@ async function musicDiscogsSettings(section){
   section.append(status,discogsLink("https://www.discogs.com/settings/developers","Discogs developer settings"),form,remove,discogsNotice());
 }
 async function musicOrganizerSettings(section){
+  if(state.remoteAdmin){section.remove();return;}
   let key=(await request("launch",{app:"music"})).token;
   async function call(action,data={},retry=true){
     const response=await fetch("/music-api",{method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},body:JSON.stringify({action,personal:false,...data})});
@@ -168,6 +171,10 @@ async function appStorageSettings(id,section){
   input.oninput=()=>{update();save.disabled=!data.editable||input.value===app.subfolder;};input.oninput();input.disabled=!data.editable;
 }
 function applications(){
+  if(state.remoteAdmin){
+    block("Applications").append(el("p","hint","Connect on your home network to install apps or change access and storage settings."));
+    return;
+  }
   if(state.appError) {
     block("Applications unavailable").append(el("p","warning","Core is running. Check the original workspace and your backup before attempting recovery."));
     return;
@@ -199,6 +206,7 @@ function applications(){
   }
 }
 function showBundles(){
+  if(state.remoteAdmin)return;
   const section=block("Household backups");
   section.append(el("p","","Household archives include Core settings and small app records. Back up the shared folder, large-file catalog and originals separately. Recovery starts with apps disabled and sharing withdrawn."),
     el("p","warning","Keep a verified replica and its key on separate media. Anyone with both can read the household’s private content."));
@@ -244,7 +252,7 @@ function showBundles(){
     section.append(verification);
   }
 }
-function fileNameFeedback(form,title,file,existing){
+function fileNameFeedback(form,title,file,existing,queue){
   // A stored name and a hand-entered name both belong to the user.
   let automatic=!existing;
   const warning=el("p","file-warning warning");
@@ -258,20 +266,27 @@ function fileNameFeedback(form,title,file,existing){
     return dot>0 ? name.slice(dot+1).toLowerCase() : "";
   }
   function update(){
-    const source=file.files[0]?.name||existing;
+    const source=(queue?queue.entries()[0]?.file:file.files[0])?.name||existing;
     const stored=title.value.trim();
-    const mismatch=source&&stored&&extension(source)!==extension(stored);
+    const mismatch=!title.parentElement.hidden&&source&&stored&&extension(source)!==extension(stored);
     warning.hidden=!mismatch;
     warning.textContent=mismatch
       ?"Different extension. “"+source+"” will be saved as “"+stored+"”. This won’t convert the file."
       :"";
   }
   title.oninput=()=>{automatic=!title.value.trim();update();};
-  file.onchange=()=>{
-    if(automatic)title.value=file.files[0]?.name||"";
+  function changed(){
+    const entries=queue?.entries();
+    if(entries){
+      title.parentElement.hidden=entries.length>1;
+      title.required=entries.length===1;
+    }
+    if(automatic)title.value=(entries?entries[0]?.file:file.files[0])?.name||"";
     update();
-  };
-  update();
+  }
+  if(!queue)file.onchange=changed;
+  changed();
+  return changed;
 }
 function fileData(file){
   if(file.size>4194304)throw Error("The preview accepts files up to 4 MiB.");
@@ -281,6 +296,77 @@ function fileData(file){
     reader.onerror=()=>reject(Error("The file could not be read."));
     reader.readAsDataURL(file);
   });
+}
+function dropPathIssue({path,file}){
+  const parts=path.split("/");
+  if(parts.some(part=>part.startsWith(".")))return "Hidden files and folders are skipped.";
+  if(parts.at(-1)!==file.name||parts.some(part=>!part||/[\\\p{Cc}]/u.test(part)||new TextEncoder().encode(part).length>255)){
+    return "Rename this file or folder and try again.";
+  }
+  return "";
+}
+function uploadQueue(form,options){
+  return dropQueue(form,{...options,onChange(entries,busy){
+    if(entries.length||busy)form.dataset.dirty="true";
+    else delete form.dataset.dirty;
+    options.onChange?.(entries,busy);
+  }});
+}
+// The shared filesystem rejects collisions. Never overwrite an existing item
+// or merge a dropped folder into one with potentially different Space grants.
+function uniqueUploadName(name,used,isFolder=false){
+  const key=value=>value.normalize().toLowerCase();
+  const dot=isFolder?-1:name.lastIndexOf(".");
+  const stem=dot>0?name.slice(0,dot):name,extension=dot>0?name.slice(dot):"";
+  let candidate=name;
+  for(let n=2;used.has(key(candidate));n++)candidate=stem+" ("+n+")"+extension;
+  used.add(key(candidate));
+  return candidate;
+}
+async function sendFileQueue(form,queue,send){
+  if(queue.busy())throw Error("Wait for the folder to finish loading.");
+  const entries=queue.entries(),owner=session;
+  if(!entries.length)throw Error("Choose files to upload.");
+  const progress=el("p","hint"),done=[];
+  progress.setAttribute("role","status");form.append(progress);
+  queue.setDisabled(true);
+  try{
+    for(const entry of entries){
+      if(!form.isConnected||owner!==session)throw Error("Upload stopped.");
+      progress.textContent="Uploading "+(done.length+1)+" of "+entries.length+" · "+entry.path;
+      try{await send(entry);}
+      catch(error){throw Error(entry.path+" · "+error.message+(done.length?" The remaining files are still selected.":""));}
+      done.push(entry);
+    }
+  }finally{
+    progress.remove();
+    queue.removeAll(done);
+    queue.setDisabled(false);
+  }
+}
+function sharedFileUpload(form,{name,destination,parent,names,mkdir,save,refresh}){
+  const queue=uploadQueue(form,{name,label:"Choose files",destination:()=>destination,
+    skip:entry=>dropPathIssue(entry)||(entry.file.size>4194304?"Over 4 MiB. Use Personal → Import file for large files.":"")});
+  form.append(el("small","hint","Up to 4 MiB per file. Keeps subfolders and numbers matching names to avoid replacing anything."));
+  const folders=new Map([["",{parent,used:new Set(names.map(n=>n.normalize().toLowerCase()))}]]);
+  submit(form,"Upload",async()=>{
+    await sendFileQueue(form,queue,async({file,path})=>{
+      const parts=path.split("/");parts.pop();
+      let folder=folders.get(""),source="";
+      for(const part of parts){
+        source+=part+"/";
+        if(!folders.has(source)){
+          const created=await mkdir(folder.parent,uniqueUploadName(part,folder.used,true));
+          folders.set(source,{parent:created,used:new Set()});
+        }
+        folder=folders.get(source);
+      }
+      const body=await fileData(file);
+      await save(folder.parent,uniqueUploadName(file.name,folder.used),body);
+    });
+    if(form.isConnected)dialog.close();
+    await refresh();
+  },"Uploading…");
 }
 function dateKey(d){
   return [String(d.getFullYear()).padStart(4,"0"),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
@@ -435,14 +521,17 @@ async function familyBrowser(id,root,key,fileRequest){
     link.href=URL.createObjectURL(new Blob([bytes(result.body)]));
     link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
   }
+  let folderNames=[];
   function upload(){
     show("Add to "+state.sharedName);
-    const form=el("form"),file=field(form,"File","upload","","file");
-    submit(form,"Upload",async()=>{
-      const original=file.files[0];
-      if(original.size>4194304)throw Error("For files over 4 MiB, use Personal → Import file or add the file directly on the share.");
-      await call("save",{name:original.name,body:encode(new Uint8Array(await original.arrayBuffer()))});
-      dialog.close();await load();
+    const form=el("form");
+    sharedFileUpload(form,{
+      name:"upload",destination:[state.sharedName,folder].filter(Boolean).join(" / "),parent:folder,names:folderNames,
+      async mkdir(folder,name){
+        await call("mkdir",{folder,name});
+        return folder?folder+"/"+name:name;
+      },
+      save:(folder,name,body)=>call("save",{folder,name,body}),refresh:()=>load()
     });
     panel.append(form);
   }
@@ -493,6 +582,7 @@ async function familyBrowser(id,root,key,fileRequest){
     if(automatic&&next===snapshot)return;
     snapshot=next;
     folder=path;
+    folderNames=sorted.map(item=>item.name);
     add.hidden=result.readOnly;
     mkdir.hidden=result.readOnly||(notes&&!notesLibrary);
     root.replaceChildren();
@@ -605,19 +695,27 @@ async function spacesBrowser(root,key,legacy){
   function add(parent,isFolder){
     show(isFolder?"New folder":"Add file");
     const form=el("form");
-    const input=field(form,isFolder?"Folder name":"File up to 4 MiB","name","",isFolder?"text":"file");
     panel.append(el("p","hint",parent?"This item inherits all Spaces of "+parent.path+".":"Adding to "+current().name),form);
-    submit(form,isFolder?"Create folder":"Upload",async values=>{
-      const fields={space:selected,id:parent?.id||"",name:values.name};
-      if(!isFolder){
-        const file=input.files[0];
-        if(file.size>4194304)throw Error("Choose a file up to 4 MiB.");
-        const bytes=new Uint8Array(await file.arrayBuffer());
-        let binary="";
-        for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
-        fields.body=btoa(binary);fields.name=file.name;
-      }
-      await call(isFolder?"mkdir":"upload",fields);
+    const space=selected;
+    if(!isFolder){
+      const names=data.items.filter(item=>item.path.split("/").slice(0,-1).join("/")===(parent?.path||"")).map(name);
+      sharedFileUpload(form,{
+        name:"name",destination:[current().name,parent?.path].filter(Boolean).join(" / "),parent,names,
+        async mkdir(base,name){
+          await call("mkdir",{space,id:base?.id||"",name});
+          // mkdir doesn't return the new folder id required by child uploads.
+          const path=base?base.path+"/"+name:name;
+          const created=(await call("list")).items.find(item=>item.folder&&item.path===path&&tagged(item,space));
+          if(!created)throw Error("Couldn’t confirm the new folder. Refresh Files before retrying.");
+          return created;
+        },
+        save:(base,name,body)=>call("upload",{space,id:base?.id||"",name,body}),refresh:refreshSpaces
+      });
+      return;
+    }
+    field(form,"Folder name","name");
+    submit(form,"Create folder",async values=>{
+      await call("mkdir",{space,id:parent?.id||"",name:values.name});
       await refreshSpaces();dialog.close();
     },"Saving…");
   }
@@ -730,13 +828,16 @@ async function openApp(id,personal=false,legacy=false){
     return response.status===204?null:response.json();
   }
   const finishFile=(job,progress)=>finishTransfer(fileRequest,job,progress,connected);
-  async function uploadLarge(file,name,form,existing=null){
+  async function uploadLarge(file,name,form,existing=null,operation=operationId()){
     if(file.size>1099511627776)throw Error("Files can be up to 1 TiB.");
     const progress=el("p","hint");progress.setAttribute("role","status");form.append(progress);
-    let job=existing||await (music?music.begin:data=>fileRequest("upload",data))({begin:{operation:operationId(),name,size:file.size,source_name:file.name,source_modified:file.lastModified}});
-    if(music)await fileRequest("job",{job:job.id});
-    await uploadTransferChunks(file,job,progress,()=>key,connected);
-    return finishFile(job,progress);
+    try{
+      const job=existing||await (music?music.begin:data=>fileRequest("upload",data))({begin:{operation,name,size:file.size,source_name:file.name,source_modified:file.lastModified}});
+      if(music)await fileRequest("job",{job:job.id});
+      if(job.state==="complete")return job;
+      await uploadTransferChunks(file,job,progress,()=>key,connected);
+      return await finishFile(job,progress);
+    }finally{progress.remove();}
   }
   async function transfers(){
     const result=await fileRequest("jobs");show("Transfers");
@@ -753,6 +854,7 @@ async function openApp(id,personal=false,legacy=false){
     }
   }
   async function registerExisting(){
+    if(state.remoteAdmin)return;
     const roots=await fileRequest("roots");show("Register existing file");
     const form=el("form"),selection=UIControls.select({label:"Folder",name:"root"});
     for(const r of roots.roots)selection.input.add(new Option(r.label+" · "+r.path,r.id));
@@ -922,11 +1024,38 @@ async function openApp(id,personal=false,legacy=false){
     const title=field(form,app.title,"title",data?.title||"");
     title.maxLength=180;
     let file;
+    if(id==="files"&&!item){
+      let changed;
+      const attempts=new WeakMap(),used=new Set();
+      const queue=uploadQueue(form,{name:"file",label:"Choose files",destination:()=>"Personal Files",
+        onChange:entries=>{
+          changed?.();
+          if(entries.length===1&&attempts.has(entries[0]))title.value=attempts.get(entries[0]).name;
+        },
+        skip:entry=>dropPathIssue(entry)||(entry.file.size>1024**4?"Over 1 TiB.":
+          new TextEncoder().encode(entry.file.name).length>180?"Shorten this filename and try again.":"")});
+      changed=fileNameFeedback(form,title,queue.input,null,queue);
+      form.append(el("small","hint","Personal Files keeps a flat list. Folder contents use their filenames, with numbers added for matching names. Files over 4 MiB support resume."));
+      submitEditor(form,async values=>{
+        const single=queue.entries().length===1;
+        await sendFileQueue(form,queue,async entry=>{
+          const {file}=entry;
+          let attempt=attempts.get(entry);
+          const name=single?values.title.trim():attempt?.name||uniqueUploadName(file.name.trim(),used);
+          if(!name||new TextEncoder().encode(name).length>180)throw Error("Choose a shorter file name.");
+          if(attempt?.name!==name){attempt={name,op:operationId()};attempts.set(entry,attempt);}
+          if(file.size>4194304)await uploadLarge(file,name,form,null,attempt.op);
+          else await call("save-item",{target:"",revision:0,op:attempt.op,data:{title:name,body:await fileData(file),fields:{}}});
+        });
+      });
+      panel.append(form);
+      return;
+    }
     if(id==="files"){
-      file=field(form,item?"Replace file (optional)":"Choose file","file","","file");
-      file.required=!item;
+      file=field(form,"Replace file (optional)","file","","file");
+      file.required=false;
       fileNameFeedback(form,title,file,data?.title);
-      form.append(el("small","","Files over 4 MiB upload in resumable chunks. Up to 1 TiB per file."));
+      form.append(el("small","","Import files over 4 MiB as new files."));
     }
     for(const [key,label,type] of app.fields||[]){
       const value=data?.fields[key]??(key==="date"?selectedDay:key==="zone"?Intl.DateTimeFormat().resolvedOptions().timeZone:"");
@@ -962,10 +1091,7 @@ async function openApp(id,personal=false,legacy=false){
       if(id==="events"&&fields.zone){
         try{new Intl.DateTimeFormat([],{timeZone:fields.zone});}catch{throw Error("Use a time zone such as America/New_York.");}
       }
-      if(file&&values.file.size>4194304){
-        if(item)throw Error("Import this large file as a new file.");
-        await uploadLarge(values.file,values.title.trim(),form);return;
-      }
+      if(file&&values.file.size>4194304)throw Error("Import this large file as a new file.");
       const body=file?(values.file.name?await fileData(values.file):data.body):values.body||"";
       const payload={title:values.title.trim(),body,fields};
       const encoded=JSON.stringify(payload);
@@ -1114,7 +1240,7 @@ async function openApp(id,personal=false,legacy=false){
       }));
       const form=el("form");
       const input=field(form,"Username","user");
-      if(state.admin){
+      if(state.admin&&state.accounts){
         const names=el("datalist");names.id="recipients";
         for(const u of state.accounts)if(!u.suspended&&!u.needsPassword&&u.id!==state.user)names.append(new Option(u.id,u.id));
         input.setAttribute("list",names.id);form.append(names);
@@ -1172,7 +1298,7 @@ async function openApp(id,personal=false,legacy=false){
     if(id==="mail")actions.append(button("Import .eml",()=>{if(mayLeave(dialog))importMessage(call,submitEditor);}));
     actions.append(button(app.create,()=>{if(mayLeave(dialog))edit();},"btn primary","plus"));
     if(id==="files"){
-      if(state.admin){
+      if(state.admin&&!state.remoteAdmin){
         actions.append(button("Download Library backup",async()=>{const ticket=await fileRequest("ticket",{file:"library"});const link=el("a");link.href=ticket.url;link.download="hearth.sqlite";document.body.append(link);link.click();link.remove();},"text"));
         actions.append(button("Register existing file",registerExisting));
       }
@@ -1521,6 +1647,7 @@ async function openPhotos(){
   }
   const scanBanner=el("div","scan-banner");
   scanBanner.hidden=true;
+  const canStartScan=()=>state.admin&&!state.remoteAdmin;
   let scanTimer,scanVersion=0,scanTarget=null,scanJob=null,historyUpdate;
   function scanDetails(target,job){
     if(job.total!==undefined)target.append(importProgress(job));
@@ -1634,7 +1761,7 @@ async function openPhotos(){
     const box=el("div","import-history");panel.append(box);
     const [page,currentScan]=await Promise.all([call("history",{after}),state.admin&&everyone?call("scan-status"):{}]);
     if(!box.isConnected)return;
-    if(state.admin&&everyone)box.append(button("Scan another folder",()=>scanPicker(()=>historyPane(after),undefined,true),"btn","plus"));
+    if(canStartScan()&&everyone)box.append(button("Scan another folder",()=>scanPicker(()=>historyPane(after),undefined,true),"btn","plus"));
     if(currentScan.active){
       const previous=page.items.find(job=>job.id===currentScan.id);
       const settings=previous?.settings;
@@ -1703,6 +1830,7 @@ async function openPhotos(){
   }
   let updateScanAvailability;
   async function scanPicker(back=mainMenu,startFolder,addAnother=false){
+    if(!canStartScan())return;
     const current=await call("scan-status");
     if(current.active&&!addAnother)return historyPane();
     photoPane("Scan for new photos",back);
@@ -1945,60 +2073,58 @@ async function openPhotos(){
   }
   function uploadPhotos(back=mainMenu){
     photoPane("Upload",back);
-    const form=el("form"),input=field(form,"Photos, videos and sidecars","files","","file");
-    input.multiple=true;input.accept="image/*,video/*,.dng,.aae,.xmp";
-    const count=el("small","hint");
-    const eligible=file=>!file.webkitRelativePath||(!file.webkitRelativePath.split("/").some(part=>part.startsWith("."))&&/\.(aae|xmp|jpe?g|hei[cf]|png|gif|webp|avif|tiff?|dng|cr2|nef|arw|mov|mp4|m4v|webm|mkv)$/i.test(file.name));
-    if("webkitdirectory" in input){
-      const type=UIControls.select({label:"Upload from",options:[{value:"files",label:"Files"},{value:"folder",label:"Folder and subfolders"}]});
-      form.prepend(type.element);
-      type.input.addEventListener("change",()=>{
-        input.value="";
-        input.webkitdirectory=type.input.value==="folder";
-        count.textContent=input.webkitdirectory?"Only supported photos, videos and sidecars will be imported.":"";
-      });
-      input.addEventListener("change",()=>{
-        const n=Array.from(input.files).filter(eligible).length;
-        count.textContent=n+" selected · "+(input.files.length-n)+" ignored";
-      });
-      form.append(count);
-    }
+    const form=el("form"),batches=new Map();
     const target=UIControls.select({label:"Share with",options:[{value:"",label:"Only me"},...photoSpaces.map(a=>({value:a.id,label:a.name}))]});
+    const queue=uploadQueue(form,{
+      name:"files",previews:true,label:"Photos, videos and sidecars",accept:"image/*,video/*,.dng,.cr2,.nef,.arw,.aae,.xmp",
+      destination:()=>target.input.selectedOptions[0]?.text||"Only me",
+      skip(entry){
+        const {file}=entry;
+        const issue=dropPathIssue(entry);
+        if(issue)return issue;
+        // Keep in sync with photo_import::media_name for both drops and picker selections.
+        if(!/\.(aae|xmp|jpe?g|hei[cf]|png|gif|webp|avif|tiff?|dng|cr2|nef|arw|mov|mp4|m4v|webm|mkv|avi)$/i.test(file.name)){
+          return "For documents and other file types, use the Files app.";
+        }
+        return !file.size?"Empty file.":file.size>1024**4?"Over 1 TiB.":"";
+      }
+    });
     const progress=el("p","hint","Private in Sketos. Your device keeps the originals.");
-    target.input.addEventListener("change",()=>{progress.textContent=target.input.value?"All members of this Space can see the upload.":"Private in Sketos. Your device keeps the originals.";});
+    target.input.addEventListener("change",()=>{
+      progress.textContent=target.input.value?"All members of this Space can see the upload.":"Private in Sketos. Your device keeps the originals.";
+      queue.refresh();
+    });
     const reimport=UIControls.toggle({label:"Allow importing previously deleted photos",checked:false});
     form.append(target.element,reimport.element,progress);
     submit(form,"Upload",async()=>{
-      const destination=target.input.value,allowDeleted=reimport.input.checked;
-      const files=Array.from(input.files).filter(eligible),failed=[];
-      if(!files.length)throw Error("Choose a folder containing photos or videos.");
-      const batches=new Map();
-
-      const isSidecar=f=>Number(/\.(aae|xmp)$/i.test(f.name));
+      const destination=target.input.value,allowDeleted=reimport.input.checked,owner=session;
+      if(queue.busy())throw Error("Wait for the folder to finish loading.");
+      const files=queue.entries(),failed=[],done=[];
+      if(!files.length)throw Error("Choose photos, videos or sidecars to upload.");
+      const isSidecar=entry=>Number(/\.(aae|xmp)$/i.test(entry.file.name));
       files.sort((a,b)=>isSidecar(a)-isSidecar(b));
       let duplicates=0,deleted=0;
       progress.replaceChildren();
-      async function sendFile(file,i,line){
-        const folder=(file.webkitRelativePath||"").slice(0,-file.name.length);
+      async function sendFile({file,path},i,line){
+        const folder=path.slice(0,-file.name.length);
         if(!batches.has(folder))batches.set(folder,Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join(""));
         const batch=batches.get(folder);
         const part=8*1024*1024;
-        if(!file.size){failed.push(file.name+" (empty file)");return;}
-        if(file.size>1024**4){failed.push(file.name+" (over 1 TiB)");return;}
         const upload=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
         for(let offset=0;offset<file.size;offset+=part){
           const end=Math.min(file.size,offset+part);
           line.textContent="Uploading "+(i+1)+" of "+files.length+" · "+file.name+" · "+Math.floor(100*offset/file.size)+"%";
-          const headers={Authorization:"Bearer "+session,"X-Hearth-Batch":batch,"X-Hearth-Space":destination,
+          const headers={Authorization:"Bearer "+owner,"X-Hearth-Batch":batch,"X-Hearth-Space":destination,
             "X-Hearth-Upload":upload,"X-Hearth-Reimport-Deleted":String(allowDeleted),"Upload-Offset":String(offset),"Upload-Length":String(file.size)};
           let result;
           for(;;){
+            if(owner!==session)throw Error("Your session ended.");
             result=await fetch("/photos-api/chunks/"+encodeURIComponent(file.name),{method:"POST",headers,body:file.slice(offset,end)});
             if(result.status!==423||offset!==0)break;
             line.textContent="Waiting for an upload slot · "+file.name;
             do{
               await new Promise(resolve=>setTimeout(resolve,1500));
-              if(!root.isConnected)throw Error("Upload stopped");
+              if(!root.isConnected||owner!==session)throw Error("Upload stopped");
             }while(!(await call("upload-ready")).ready);
           }
           if(result.status===202){
@@ -2006,12 +2132,13 @@ async function openPhotos(){
             line.textContent="Waiting for import or verification · "+(i+1)+" of "+files.length+" · "+file.name;
             while(result.status===202){
               await new Promise(resolve=>setTimeout(resolve,500));
+              if(owner!==session)throw Error("Your session ended.");
               result=await fetch("/photos-api/upload-status/"+encodeURIComponent(receipt),{headers:{Authorization:"Bearer "+await photosKey()}});
             }
           }
           if(!result.ok){
             const reason={403:"check access or sign in again",409:"import interrupted, check Admin → Import before retrying",404:"upload session ended, check Admin → Import before retrying",507:"not enough storage"};
-            failed.push(file.name+" ("+(reason[result.status]||result.status)+")");break;
+            throw Error(reason[result.status]||result.status);
           }
           const reply=await result.json();
           if(end<file.size&&reply.offset!==end)throw Error("Upload interrupted. Retry "+file.name+".");
@@ -2021,19 +2148,24 @@ async function openPhotos(){
       let index=0;
       async function worker(limit){
         const line=el("span","upload-line");progress.append(line);
-        while(index<limit){
-          const i=index++,file=files[i];
-          try{await sendFile(file,i,line);}
-          catch(error){failed.push(file.name+" ("+error.message+")");}
+        while(index<limit&&owner===session){
+          const i=index++,entry=files[i];
+          try{await sendFile(entry,i,line);done.push(entry);}
+          catch(error){failed.push(entry.path+" ("+error.message+")");}
         }
         line.remove();
       }
       // Companion files must follow publication of their originals.
       const originals=files.filter(f=>!isSidecar(f)).length;
-      await Promise.all(Array.from({length:Math.min(3,originals)},()=>worker(originals)));
-      if(index<files.length)await worker(files.length);
-      if(root.isConnected)await showShared();
-      if(failed.length){input.value="";throw Error("Could not import "+failed.join(", "));}
+      queue.setDisabled(true);
+      try{
+        await Promise.all(Array.from({length:Math.min(3,originals)},()=>worker(originals)));
+        if(index<files.length)await worker(files.length);
+        if(owner!==session)return;
+        queue.removeAll(done);
+        if(root.isConnected)await showShared();
+      }finally{queue.setDisabled(false);}
+      if(failed.length)throw Error("Could not import "+failed.slice(0,3).join(", ")+(failed.length>3?" and "+(failed.length-3)+" more":"")+". Failed items remain selected.");
       if(form.isConnected)dialog.close();notice("Added "+(files.length-duplicates-deleted)+" to your library"+(duplicates?" · "+duplicates+" already in library":"")+(deleted?" · "+deleted+" previously deleted, skipped":""));
     },"Uploading…");
     panel.append(form);
@@ -3547,7 +3679,7 @@ async function openPhotos(){
     if(space?.description)panel.append(el("p","hint",space.description));
     if(space?.manage)choices.append(button("Manage Space",()=>forms.members(space),"text","people"));
     if(space?.system){
-      if(state.admin)choices.append(button("Scan",()=>scanPicker(back),"text","search"));
+      if(canStartScan())choices.append(button("Scan",()=>scanPicker(back),"text","search"));
       choices.append(button("Sidecars",()=>sidecars(back),"text","photos"));
     }
     choices.append(button("Upload",()=>uploadPhotos(back),"text","plus"),button("Guest links",()=>guestLinks(back),"text","people"));
@@ -3794,7 +3926,7 @@ async function openPhotos(){
       const link=counted(item(place.name,()=>viewPlace(place.name),"search"),"place");link.querySelector(".collection-count").dataset.placeName=place.name;if(placeName===place.name)link.setAttribute("aria-current","page");return link;
     },state.admin?item("Manage places",placesPane,"edit"):null);
     tools.append(el("h3","","Import"));
-    if(state.admin&&everyone)tools.append(item("Scan",scanPicker,"search"));
+    if(canStartScan()&&everyone)tools.append(item("Scan",scanPicker,"search"));
     tools.append(item("Upload",uploadPhotos,"plus"));
     tools.append(item("Import history",historyPane,"files"));
     if(state.admin&&everyone){
@@ -3802,7 +3934,7 @@ async function openPhotos(){
       if(cleanupJob?.id)tools.append(item("Cleanup status",cleanupStatus,"files"));
       tools.append(item("Review duplicates",reviewDuplicates,"search"),item("Delete all exact duplicates",deleteAllExact,"trash"));
     }
-    if(state.admin)tools.append(item("Photos settings",()=>appSettings("photos",photoPane),"device"));
+    if(state.admin&&!state.remoteAdmin)tools.append(item("Photos settings",()=>appSettings("photos",photoPane),"device"));
     const space=UIControls.select({label:"Space",name:"space",options:[{value:"",label:"All accessible photos"},...photoSpaces.map(a=>({value:a.id,label:a.name}))],value:spaceId});
     space.input.addEventListener("change",()=>selectCollection(space.input.value,space.input.selectedOptions[0]?.text).catch(report));tools.append(space.element);
     menu.replaceChildren(heading,links,tools);
@@ -3814,7 +3946,7 @@ async function openPhotos(){
   if(!root.isConnected)return;
   const intent=takeImport("photos");
   if(intent==="upload")uploadPhotos();
-  if(intent==="scan"){
+  if(intent==="scan"&&canStartScan()){
     await loadSpaces();
     if(!root.isConnected)return;
     if(everyone)await scanPicker();else notice("Enable shared Photos before scanning.");

@@ -139,6 +139,11 @@ function myAccount(){
   }
   list.append(button("New Space",newSpace,"text","plus"));
   const security=block("Security",pop);
+  if(state.remoteAdmin){
+    security.append(el("p","hint","Remote admin sessions end after 15 minutes. Manage account security at your private address at home."));
+    pop.append(button("Sign out",signOut,"text wide","exit"));
+    return;
+  }
   if(state.logoutMinutes!==undefined){
     const keep=UIControls.toggle({label:"Keep this session signed in",checked:state.keepSignedIn||!state.logoutMinutes,disabled:!state.logoutMinutes,
       onChange:async enabled=>{

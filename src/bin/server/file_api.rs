@@ -271,6 +271,11 @@ async fn music(State(host): State<Host>, headers: HeaderMap, body: Bytes) -> Res
     }
     let input: serde_json::Value =
         serde_json::from_slice(&body).map_err(|_| invalid("Invalid music request."))?;
+    if host.remote && input["action"].as_str().is_some_and(|op| {
+        matches!(op, "discogs-settings" | "discogs-configure") || op.starts_with("organizer-")
+    }) {
+        return Err(Error(FileError::Forbidden.into()));
+    }
     let token = bearer(&headers);
     blocking(move || {
         let _guard = match input["action"].as_str() {
@@ -387,6 +392,10 @@ async fn action(
 }
 fn dispatch(host: Host, token: String, action: String, p: Input, local: bool) -> Result<Response> {
     let (catalog, actor) = access(&host, &token)?;
+    if host.remote && (matches!(action.as_str(), "roots" | "approve-root" | "register")
+        || (action == "ticket" && p.file == "library")) {
+        return Err(Error(FileError::Forbidden.into()));
+    }
     let value = match action.as_str() {
         "list" => catalog.list(&actor, &p.after)?,
         "info" => catalog.info(&actor, &p.file)?,
@@ -630,6 +639,9 @@ async fn content(
     method: axum::http::Method,
     headers: HeaderMap,
 ) -> Result<Response> {
+    if host.remote && id == "library" {
+        return Err(Error(FileError::Forbidden.into()));
+    }
     let stream_host = host.clone();
     let range_headers = headers.clone();
     let music_stream = id.starts_with("music_");

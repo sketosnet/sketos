@@ -1,12 +1,12 @@
 # Sketos remote access with Cloudflare
 
-Sketos-managed households can opt into passkey-only public sign-in. Local access continues to work with the connector off. Verify the route before using personal data.
+Households with Sketos-managed accounts can enable public sign-in. Members use a passkey. The administrator can opt in separately with a dedicated passkey and the administrator password. There is no password-only public sign-in. Local access continues to work with the connector off.
 
 ## What the administrator controls
 
-Open **Admin → Remote Access** on the private HTTPS console. Configure a dedicated hostname, start or stop the connector, and create private member setup links. These actions require the administrator password. Cloudflare terminates public HTTPS and can inspect proxied traffic. The home server initiates the tunnel. Keep router ports closed.
+Open **Admin → Remote Access** on the private HTTPS console. Configure a dedicated hostname, start or stop the connector, and create setup links. These actions require the administrator password. The home server initiates the tunnel. Keep router ports closed.
 
-The Internet-facing listener accepts member accounts only. Use a separate member account for daily access. The Internet route cannot claim the server, use the administrator login or modify the connector. This protection does not harden an existing LAN reverse proxy. Keep the local admin port private.
+**Cloudflare terminates public HTTPS.** It can inspect proxied traffic, including the administrator password submitted during remote sign-in. Leave administration private if you do not want that password to pass through Cloudflare. Use a separate member account for daily access. Keep the local admin port private.
 
 ## Guided setup on the Debian Mini
 
@@ -33,13 +33,25 @@ Renewal is manual. Record the expiry date. The home certificate lasts 364 days. 
 
 ### Passkeys and family accounts
 
-1. From the private HTTPS console, choose **Remote Access → Start and test → Create setup link** or **Users & Spaces → Invite with passkey**. Choose a new username or select an existing active member. An existing member keeps their files, sharing settings and local password. A new member joins the Family space. Only members can use the public site.
+1. From the private HTTPS console, choose **Remote Access → Start and test → Create setup link** or **Users & Spaces → Invite with passkey**. Choose a new username or select an existing active member. An existing member keeps their files, sharing settings and local password. A new member joins the Family space. Member passkeys cannot unlock administration.
 2. Send the link privately. Anyone who redeems it first can enroll a passkey and access that account. A link lasts 15 minutes, expires on restart or tunnel stop, and is replaced by another link for that username. Keep it out of screenshots and shared chats.
-3. Open the link on the intended device and choose **Create my passkey**. On future visits, the public page requests a passkey when no valid session exists. Password sign-in is unavailable on the public side. A local password session cannot be used there.
+3. Open the link on the intended device and choose **Create my passkey**. On future visits, the public page requests a passkey when no valid session exists. A local password session cannot be used there.
 4. For direct uploads on home Wi-Fi, open the private HTTPS address from Step 2. On supported browsers choose **Use my public passkey on Wi-Fi**. Sketos publishes the active private HTTPS origin on the same domain at `/.well-known/webauthn` using [WebAuthn Related Origin Requests](https://web.dev/articles/webauthn-related-origin-requests). The browser may contact the public hostname for verification. Uploads from the private page go directly to the Mini. This requires a running public connector and a compatible browser. The public address still uses Cloudflare on Wi-Fi.
 5. On older computers use the private page and a local username and password. Passwordless members who need one can sign in on private HTTPS with their public passkey and use **My account → Passkeys** to set a local password. Existing member passwords continue working locally. The administrator can reset a member password, which removes their passkeys and ends their sessions. Issue a new setup link afterwards.
 
 The setup helper downloads pinned Cloudflare CLI and Node packages on Linux x86-64 or ARM64. It requires Python 3 and outbound HTTPS. The CLI profile is temporary. Review connected applications in Cloudflare after setup. A successful tunnel installation does not guarantee an end-to-end connection. Test the public route before using private data.
+
+### Optional remote administration
+
+Starting the tunnel leaves administration private by default. Only the existing Sketos administrator can enroll.
+
+1. With the tunnel running, sign in on the **private HTTPS console**. Choose **Admin → Remote Access → Start and test → Set up admin passkey**. Enter the administrator password and choose **Create admin link**.
+2. Choose **Open admin setup** on your own device. Never forward this single-use link. It expires in 15 minutes. Verify the public hostname, choose **Create admin passkey**, save the passkey, then enter the administrator password and choose **Finish setup**. Sketos saves the credential only after both steps succeed.
+3. On later visits, open the public home page. Select the admin passkey, enter the administrator password and choose **Unlock admin**. A wrong password or a delay of two minutes after passkey verification requires a fresh passkey check.
+
+Each remote admin session lasts **at most 15 minutes**, even while active. The countdown shows the time left. You cannot extend it with **Keep this session signed in**. Choose **Sign out** when finished.
+
+You can check server activity, read logs and name places in Photos. Use the private console to claim the server, manage accounts and security, change the tunnel or network, configure storage folders, manage applications or run backups.
 
 ## Manual alternative for an unconfigured server
 
@@ -74,7 +86,8 @@ After reviewing the policy, start the tunnel from Sketos. The connector receives
 From outside your LAN, verify the following before sharing the address.
 
 - The public page offers only passkey sign-in or enrollment through a valid link. Check that expired or redeemed links cannot add credentials.
-- Verify member file permissions, logout, session revocation and the absence of cached private data. The remote admin page must be denied.
+- Verify member file permissions, logout, session revocation and the absence of cached private data. Signed-out visitors and members must be denied access to `/admin`.
+- If you enrolled an admin passkey, verify that the public site requires both factors, shows the countdown and denies access to `/admin` after sign-out or expiry.
 - Stop the tunnel and ensure the local console still works. Before any public rollout review Cloudflare's upload limits, media policy, logging and the proxy trust boundary.
 
 For an emergency shutdown, stop the connector in Sketos and remove the DNS route. If local administration is unavailable, stop Sketos and disable the tunnel from Cloudflare before restarting. Keep remote settings and credentials private. When re-enabling, review the saved enabled flag and enrolled members first.

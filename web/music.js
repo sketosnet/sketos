@@ -167,6 +167,7 @@ async function openMusic({
   const tools = await import("/music-tools.mjs");
   let key = (await request("launch", { app: "music" })).token;
   if (!connected()) return;
+  const localAdmin = () => state.admin && !state.remoteAdmin;
   const family = state.family && state.spaces.some(s=>s.system&&spaceApplies(s,"music"));
   const playback=floatingMusicFor();
   const initialQuery=new URLSearchParams(location.search),initialAlbum=initialQuery.get("album")||"";
@@ -1451,7 +1452,7 @@ async function openMusic({
     const trigger=button("⋯",()=>{
       const menu=el("div","music-action-popup");menu.setAttribute("role","menu");menu.setAttribute("aria-label","Album actions");
       const download=button("Download album",()=>{closeTrackPopup();return downloadAlbum(a,currentTracks());},"text","download");download.setAttribute("role","menuitem");menu.append(download);
-      if(state.admin&&!personal){const consolidate=button("Consolidate",async()=>{closeTrackPopup();await api("organizer-album",{album:a.id});notice("Consolidation queued for "+a.title);},"text","update");consolidate.setAttribute("role","menuitem");menu.append(consolidate);}
+      if(localAdmin()&&!personal){const consolidate=button("Consolidate",async()=>{closeTrackPopup();await api("organizer-album",{album:a.id});notice("Consolidation queued for "+a.title);},"text","update");consolidate.setAttribute("role","menuitem");menu.append(consolidate);}
       popupFor(trigger,menu);
     },"icon track-action album-action track-more");trigger.setAttribute("aria-label","Album actions");trigger.setAttribute("aria-haspopup","menu");trigger.setAttribute("aria-expanded","false");trigger.title="Album actions";return trigger;
   }
@@ -2049,7 +2050,7 @@ async function openMusic({
       "Importing…",
     );
     panel.append(form);
-    if (state.admin)
+    if (localAdmin())
       panel.append(button("Register existing file", registerExisting));
     panel.append(compact("Transfers", transfers));
     const existing = el("details");
@@ -2127,10 +2128,10 @@ async function openMusic({
     libraries.append(button("Music settings",()=>{
       show("Music settings","photos-pane");const display=el("section","setting-group");display.append(el("h3","","Display"));panel.append(display);
       musicDisplaySettings(display,()=>{if(connected()&&tab==="Albums"&&!albumId)renderGridItems();});
-      if(state.admin){const discogs=el("section","setting-group");discogs.append(el("h3","","Discogs"));panel.append(discogs);musicDiscogsSettings(discogs).catch(report);}
-      if(state.admin&&family){const originals=el("section","setting-group");originals.append(el("h3","","Originals maintenance"));panel.append(originals);musicOrganizerSettings(originals).catch(report);}
+      if(localAdmin()){const discogs=el("section","setting-group");discogs.append(el("h3","","Discogs"));panel.append(discogs);musicDiscogsSettings(discogs).catch(report);}
+      if(localAdmin()&&family){const originals=el("section","setting-group");originals.append(el("h3","","Originals maintenance"));panel.append(originals);musicOrganizerSettings(originals).catch(report);}
     },"text","device"));
-    if(state.admin&&family&&!personal)libraries.append(button("Organize originals",async()=>{
+    if(localAdmin()&&family&&!personal)libraries.append(button("Organize originals",async()=>{
       show("Organize Music originals","photos-pane");
       const section=el("section","setting-group");panel.append(section);
       await musicOrganizerSettings(section);
