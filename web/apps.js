@@ -1861,12 +1861,37 @@ async function openPhotos(){
       choose();
       if(focusAfter)pane.querySelector('[data-kind="'+focusAfter+'"] .btn')?.focus();
     }
+    function contributors(album){
+      const box=el("section","photo-contributors"),head=el("div");
+      const refresh=button("Refresh",async()=>{
+        const data=await call("guest-links");
+        if(!open()||!box.isConnected)return;
+        draw(data,album.id);
+        pane.querySelector(".photo-contributors button")?.focus({preventScroll:true});
+      },"text","update");
+      refresh.setAttribute("aria-label","Refresh contributors");
+      head.append(el("strong","","Contributors"),refresh);
+      box.append(head);
+      if(!album.contributors?.length){
+        box.append(el("small","","Guest labels appear here after uploads."));
+        return box;
+      }
+      const list=el("ul");
+      list.setAttribute("aria-label","Contributors to this upload link, most recent first");
+      for(const {label,count} of album.contributors){
+        const row=el("li");
+        row.append(el("span","",label),el("small","",plural(count,"upload")));
+        list.append(row);
+      }
+      box.append(list,el("small","","Ask a guest for their anonymous code. In a photo’s Info, look for that code under Original Name."));
+      return box;
+    }
     function section(album,kind,isPublic){
       const upload=kind==="upload",link=album[kind],box=el("section","photo-guest-link");
       box.dataset.kind=kind;
       box.append(el("h3","",upload?"Collect photos":"Share a gallery"),
-        el("p","hint",upload?"Guests can add photos only. Album members can see embedded GPS and camera details.":"Review the album first. Guests see previews of the current photos, up to 500. Videos, originals, metadata and future uploads stay private."));
-      if(upload)box.append(el("small","","JPEG, PNG and HEIC/HEIF up to 32 MiB each. DNG up to 95 MiB each. Up to 500 photos or 5 GiB per link."));
+        el("p","hint",upload?"Anyone with the upload link can add photos and use your server’s storage. Album members can see embedded GPS and camera details.":"Review the album first. Guests see previews of the current photos. Videos, originals, metadata and future uploads stay private."));
+      if(upload)box.append(el("small","","Accepts JPEG, PNG, HEIC/HEIF and DNG."));
       const label=kind+" link";
       async function change(revoke){
         const proceed=revoke?"Revoke the "+label+" for “"+album.name+"”? This stops access through this link. All photos stay in your album.":
@@ -1891,10 +1916,11 @@ async function openPhotos(){
       if(isPublic&&link.local)box.append(el("p","warning","This is a local link. Replace it to share over the internet."));
       else if(!link.url)box.append(el("p","warning","This link’s public address is unavailable. Replace it to use the current address."));
       if(link.url)linkActions(box,album,link,upload,label);
-      const options=el("div","app-controls");
+      const options=el("div","app-controls photo-guest-options");
       options.append(button(upload?"Replace link":"Refresh gallery",()=>change(false),"text"),
         button("Revoke "+label,()=>change(true),"text archive-action"));
       box.append(options);
+      if(upload)box.append(contributors(album));
       return box;
     }
     function linkActions(box,album,link,upload,label){

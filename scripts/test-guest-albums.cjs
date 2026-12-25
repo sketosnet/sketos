@@ -42,7 +42,7 @@ const { chromium } = require("playwright-core");
         // A fresh tab has no session cookie yet. The app then tries its session token.
         if(page===owner && route==="/api/browser-session" && m.text().includes("401")) return;
         // The test injects specific processing failures into the DNG upload.
-        if(page===guest && route==="/guest-api/upload" && m.text().includes("422")) return;
+        if(page===guest && route==="/guest-api/chunk" && /422|502/.test(m.text())) return;
         if(route!=="/favicon.ico") errors.push([m.text(),route]);
       });
     }
@@ -84,11 +84,14 @@ const { chromium } = require("playwright-core");
     assert.equal(guest.url(),setup.origin+"/guest");
     assert.equal(await guest.locator("#title").textContent(),"Christmas pictures");
     assert.match(await guest.locator(".notice").innerText(),/GPS/);
+    const label = await guest.locator("#contributor").textContent();
+    assert.match(label,/^Guest [0-9A-F]{8}$/);
     await guest.reload();
     await guest.locator("#choose").waitFor();
     const files = guest.locator("#files");
     assert.match(await files.getAttribute("accept"), /image\/x-adobe-dng.*\.dng/);
-    assert.match(await guest.locator("#formats").innerText(), /95 MiB.*[\s\S]*Files/);
+    assert.match(await guest.locator("#formats").innerText(), /DNG.*[\s\S]*Files/);
+    assert.equal(await guest.locator("#contributor").textContent(),label);
     // Check the picker limits with sparse files, without uploading any of them.
     function sample(name, mib, extra=0) {
       const file = path.join(temp,name);
@@ -96,25 +99,34 @@ const { chromium } = require("playwright-core");
       fs.truncateSync(file,mib*1024*1024+extra);
       return file;
     }
-    await files.setInputFiles([sample("limit.dng",95),sample("over.DNG",95,1),
-      sample("limit.jpg",32),sample("over.jpg",32,1)]);
-    const labels = await guest.locator("#queue li span").allTextContents();
-    assert.equal(labels[0],"Ready");
-    assert.match(labels[1],/95 MiB/);
-    assert.equal(labels[2],"Ready");
-    assert.match(labels[3],/32 MiB/);
+    await files.setInputFiles([sample("large.dng",150),sample("large.jpg",101),sample("empty.jpg",0)]);
+    assert.deepEqual(await guest.locator("#queue li span").allTextContents(),["Ready","Ready","Empty file"]);
 
     const dng = path.join(temp,"photo.DNG");
     fs.writeFileSync(dng,execFileSync("python3",["scripts/dng_fixture.py","--preview"]));
+    fs.truncateSync(dng,9*1024*1024);
     // Keep the JPEG and HEIC successes while retrying only the failed DNG.
     const failures = [
       ["metadata", /original in Files/], ["dimensions", /smaller JPEG/],
       ["preview", /create a preview/], ["import", /ask the organizer/]
     ];
     let uploads = 0;
-    await guest.route("**/guest-api/upload",route=>{
+    const offsets=[];
+    await guest.route("**/guest-api/chunk", async route=>{
       const failure = failures[uploads++ - 2];
-      if (!failure) return route.continue();
+      if (!failure) {
+        const headers=route.request().headers();
+        if (Number(headers["upload-length"])>8*1024*1024) {
+          offsets.push([headers["x-sketos-upload"],Number(headers["upload-offset"])]);
+          // Simulate a lost response after Sketos accepted the first part.
+          if (offsets.length===1) {
+            const sent=await route.fetch();
+            assert.equal(sent.status(),200);
+            return route.fulfill({status:502,body:""});
+          }
+        }
+        return route.continue();
+      }
       return route.fulfill({status:422,headers:{"x-sketos-reason":failure[0],"x-sketos-reference":"1234ABCD"},body:""});
     });
     await files.setInputFiles(["tests/fixtures/photos-live.jpg","tests/fixtures/photos.heic",dng]);
@@ -126,8 +138,15 @@ const { chromium } = require("playwright-core");
       await guest.getByRole("button",{name:"Retry failed",exact:true}).click();
     }
     await guest.waitForFunction(()=>document.querySelector("#status").textContent.includes("1 photo sent"));
-    assert.equal(uploads,3+failures.length);
+    assert.equal(uploads,5+failures.length);
+    assert.equal(new Set(offsets.map(row=>row[0])).size,1);
+    assert.deepEqual(offsets.map(row=>row[1]),[0,0,8*1024*1024]);
     assert.deepEqual(await guest.locator("#queue li span").allTextContents(),["Sent","Sent","Sent"]);
+    await button("Refresh contributors").click();
+    const contribution=owner.locator(".photo-contributors li");
+    await contribution.waitFor();
+    assert.ok((await contribution.innerText()).includes(label));
+    assert.ok((await contribution.innerText()).includes("3 uploads"));
     await button("Review album").click();
     await owner.locator("#photos-toggle").click();
     const albumSearch=owner.getByRole("searchbox",{name:"Search albums"});

@@ -34,10 +34,11 @@
         <button id="choose" class="primary" aria-describedby="formats">Choose photos</button>
         <button id="send" class="primary" hidden>Send photos</button>
       </div>
-      <p id="formats">JPEG, PNG, HEIC or HEIF up to 32 MiB each<br>
-        DNG up to 95 MiB each<br>
-        For an original DNG, choose the .dng file from Files.</p>
-      <progress id="progress" aria-label="Uploads completed" hidden></progress>
+      <p id="formats">JPEG, PNG, HEIC, HEIF or DNG<br>
+        For an original DNG, choose the .dng file from Files.
+        <span id="identity" hidden><br>Your uploads are labeled <strong id="contributor"></strong>. Share this label with the organizer so they can find your photos.</span>
+      </p>
+      <progress id="progress" aria-label="Current photo upload" hidden></progress>
       <p id="status" role="status"></p>
       <ul id="queue" aria-label="Selected photos"></ul>
     </section>

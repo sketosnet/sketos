@@ -27,16 +27,28 @@ share pictures. Guest links are available for Photos-only Spaces.
    does not let them browse the album, download files or manage other links.
 3. Guests open the link in a browser, choose pictures and tap **Send**. Keep
    the page open until each picture shows **Sent**. Retry any failed pictures.
-   JPEG, PNG and HEIC/HEIF files can be up to 32 MiB each. DNG files can be
-   up to 95 MiB each. Choose the original DNG in Files. Sketos uses the camera's
-   embedded JPEG or a decodable raw image for previews. If neither works, export
-   a JPEG copy and send it instead. Images are limited to 64 megapixels and
-   16,384 pixels on either edge.
-   Each upload link accepts up to 500 files or 5 GiB, whichever comes first.
+   Sketos sends JPEG, PNG, HEIC/HEIF and DNG originals in 8 MiB parts and
+   retries interrupted parts. If the transfer expires or the server restarts,
+   choose the file again. For DNG, choose the original in Files. Sketos uses
+   an embedded camera JPEG or a decodable raw image to generate previews.
+   If neither works, export a JPEG copy. Images must decode safely within
+   64 megapixels and 16,384 pixels on either edge.
 4. **Review album** in Photos. Remove any pictures you want to keep out of the
    gallery. Return to **Guest links** and choose **Create view link** to share
-   previews of all current photos, up to 500. Videos and future uploads stay out.
+   previews of all current photos. Videos and future uploads stay out.
    **Refresh gallery** replaces the link, so send the new one to viewers.
+
+There is no file-size, photo-count or total upload quota on the guest page.
+Anyone with the upload link can use server storage. Share it privately, check
+remaining disk space and revoke it after the event. Sketos stops accepting
+new data when the temporary or originals drive runs low on space.
+
+The guest sees a random label for this upload session. In **Guest links**,
+refresh **Contributors** to see the labels and upload counts for the current
+link. For new files, look for the code in **Info → Original Name**. Ask the
+sender for their code if you need to identify them. Opening the link again
+can create a different label. The label does not authenticate a person.
+Replacing or revoking an upload link clears its contributor list.
 
 Sketos keeps the original file the browser sends. The organizer and album
 members can see embedded locations and camera details. If a photo picker strips
