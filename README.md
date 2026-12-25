@@ -89,7 +89,7 @@ Start with the [requirements](docs/vision.md) and [decision register](docs/decis
 | How can other apps work with household data? | [Solid Pods](docs/solid.md) |
 | What belongs in the product? | [Built-in apps](docs/apps.md) · [Application catalog](docs/catalog.md) |
 | What does a household member actually see? | [Setup and everyday use](docs/experience.md) · [Minimalist design and personal themes](docs/appearance.md) |
-| How can owners reach home from elsewhere? | [Remote access, DNS and optional hosting](docs/connectivity.md) |
+| How can owners reach home from elsewhere? | [Cloudflare Tunnel and passkeys on Debian](docs/cloudflare.md) · [Optional remote administration](docs/cloudflare.md#optional-remote-administration) · [Connectivity options](docs/connectivity.md) |
 | How do we reuse and distribute open source? | [Licensing and dependencies](docs/licensing.md) |
 | What evidence would justify a release? | [Engineering trials and performance budgets](docs/verification.md) |
 | What comes next? | [Roadmap and acceptance tests](docs/roadmap.md) · [Decision records](docs/decisions/README.md) |

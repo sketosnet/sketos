@@ -42,6 +42,9 @@ struct Stored {
 }
 impl Stored {
     fn from_session(session: &Session) -> Option<Self> {
+        if session.remote_admin {
+            return None;
+        }
         Some(Self {
             id: session.id.clone(),
             ip: session.ip,
@@ -56,7 +59,8 @@ impl Stored {
     }
     fn restore(self, core: &Core) -> Option<Session> {
         let now = seconds();
-        if self.signed_in > now
+        if (self.public_rp.is_some() && self.user == core.admin())
+            || self.signed_in > now
             || self.last_active > now
             || self.last_active < self.signed_in
             || core.session_binding(&self.user).as_deref() != Some(&self.binding)
@@ -85,6 +89,7 @@ impl Stored {
             last_active: instant(now - self.last_active),
             last_active_at: self.last_active,
             public_rp: self.public_rp.clone(),
+            remote_admin: false,
             keep_signed_in: self.keep_signed_in,
             binding: Some(self.binding),
         })

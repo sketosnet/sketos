@@ -76,7 +76,11 @@ const sessionKey = "hearth-core.session";
 const sessionChangedKey="hearth-core.session-changed";
 let session = sessionStorage.getItem(sessionKey);
 let state, tab = "Overview", timer, serial = 0;
-const joinCode=location.pathname==="/"&&location.hash.startsWith("#join=")?location.hash.slice(6):"";
+const adminJoin=location.pathname==="/"&&location.hash.startsWith("#join-admin=");
+let joinCode=adminJoin?location.hash.slice("#join-admin=".length):
+  location.pathname==="/"&&location.hash.startsWith("#join=")?location.hash.slice(6):"";
+const setupKey=!adminJoin&&!joinCode&&location.pathname==="/"?location.hash.slice(1):"";
+if(adminJoin||joinCode||setupKey)history.replaceState(null,"","/");
 const canPasskey=location.protocol==="https:"&&window.isSecureContext&&!!window.PublicKeyCredential;
 let signInPrompt,passkeyOnly=true,homePasskey=false;
 function passkeyOptions(opts,create){
@@ -104,11 +108,62 @@ async function usePasskey(action,inputs={},bearer=null,signal,password){
   if(!key||signal?.aborted)throw new DOMException("Cancelled","AbortError");
   return request("passkey-finish",{ticket,credential:passkeyJSON(key),password},bearer);
 }
-async function acceptSession(auth){
+// A remote admin session can be restored only by the server's short-lived
+// HttpOnly cookie. Keep the bearer, invitation and unlock ticket out of storage.
+function setSession(auth){
+  if(!auth?.token)throw Error("Couldn’t confirm sign-in. Try again.");
+  if(session!==auth.token)clearAdminClock();
   session=auth.token;
-  sessionStorage.setItem(sessionKey,session);announceSessionChange();await refresh();
+  if(auth.remoteAdmin)sessionStorage.removeItem(sessionKey);
+  else sessionStorage.setItem(sessionKey,session);
 }
-function passkeyLogin(entry,form,auto,join){
+async function acceptSession(auth){
+  setSession(auth);
+  announceSessionChange();await refresh();
+}
+function retryAdmin(join,error){
+  signIn(null,false,join,!!join);
+  const warning=$("#entry-error"),retry=$("#entry .primary");
+  if(error?.status!==429||!retry){
+    warning.textContent=join?"Couldn’t finish setup. Try both steps again or create a new link from home.":
+      "Couldn’t unlock admin. Verify your passkey and administrator password again.";
+    return;
+  }
+  const until=Date.now()+60000;
+  function wait(){
+    if(!retry.isConnected)return;
+    const seconds=Math.ceil((until-Date.now())/1000);
+    retry.disabled=seconds>0;
+    warning.textContent=seconds>0?"Too many attempts. Try again in "+seconds+" seconds.":"Try your passkey and password again.";
+    if(seconds>0)setTimeout(wait,1000);
+  }
+  wait();
+}
+function unlockAdmin(ticket,join){
+  const entry=$("#entry"),form=el("form"),error=$("#entry-error");
+  form.id="admin-unlock";
+  error.textContent="";
+  const title=join?"Finish admin setup":"Unlock admin";
+  const hint=(join?"Confirm your administrator password to finish saving this passkey. ":"Your admin passkey was verified. ")+
+    "Remote admin sessions end after 15 minutes, even while you’re working.";
+  entry.replaceChildren(el("h1","",title),el("p","hint",hint),form,error);
+  const password=field(form,"Administrator password","current_password","","password");
+  password.minLength=1;
+  submit(form,join?"Finish setup":"Unlock admin",async({current_password})=>{
+    form.reset();
+    try{
+      const auth=await request("passkey-unlock",{ticket,current_password},null);
+      if(!form.isConnected)return;
+      if(!auth.remoteAdmin||!auth.token)throw Error();
+      await acceptSession(auth);
+    }catch(e){if(form.isConnected)retryAdmin(join,e);}
+  },"Verifying…");
+  const cancel=()=>{if(!form.hasAttribute("aria-busy"))signIn();};
+  form.append(button("Cancel",cancel,"text"));
+  form.onkeydown=e=>{if(e.key==="Escape")cancel();};
+  password.focus();
+}
+function passkeyLogin(entry,form,auto,join,adminSetup=false){
   if(!canPasskey){
     if(join||passkeyOnly)entry.append(el("p","warning","This browser can’t use passkeys. Use a newer browser or sign in with your local account on your home network."));
     return;
@@ -118,16 +173,33 @@ function passkeyLogin(entry,form,auto,join){
     const own=signInPrompt=new AbortController();
     try{
       const result=await usePasskey(join?"passkey-register":"passkey-login",join?{invitation:join}:home?{operation:"home"}:{},null,own.signal);
-      if(form.isConnected&&!own.signal.aborted)await acceptSession(result);
+      if(!form.isConnected||own.signal.aborted)return;
+      if(result.adminUnlock){
+        if(!passkeyOnly||!!result.registering!==adminSetup||(!adminSetup&&join))throw Error();
+        unlockAdmin(result.adminUnlock,join);
+      }else{
+        if(adminSetup)throw Error();
+        await acceptSession(result);
+      }
     }catch(e){
       if(!form.isConnected||own.signal.aborted)return;
+      if(adminSetup&&e.status===429){retryAdmin(join,e);return;}
+      if(adminSetup){
+        $("#entry-error").textContent="Couldn’t create this admin passkey. Try again or create a new link from home.";
+        return;
+      }
       if(!automatic)$("#entry-error").textContent=join?"Couldn’t join. Retry or request a new invitation.":passkeyOnly?"Try your passkey again or ask your administrator for a new setup link.":"Passkey unavailable. Try again or use your local password.";
     }
   };
-  const primary=button(join?"Create my passkey":"Sign in with a passkey",()=>attempt(),"btn primary wide");
+  const primary=button(adminSetup?"Create admin passkey":join?"Create my passkey":"Sign in with a passkey",()=>attempt(),"btn primary wide");
   entry.insertBefore(primary,form);
   if(homePasskey&&!join)entry.insertBefore(button("Use my public passkey on Wi-Fi",()=>attempt(false,true),"btn wide"),form);
-  if(join)entry.querySelector(".hint").textContent="Create your passkey using this one-time setup link. Use only a link you requested from your administrator.";
+  if(adminSetup){
+    primary.id="create-admin-passkey";
+    entry.querySelector("h1").textContent="Set up admin access";
+    entry.querySelector(".hint").textContent="Continue only if you created this private link yourself. Save your admin passkey, then confirm your administrator password. Both are required each time you sign in remotely.";
+    entry.append(button("Cancel",()=>signIn(),"text wide"));
+  }else if(join)entry.querySelector(".hint").textContent="Create your passkey using this one-time setup link. Use only a link you requested from your administrator.";
   else if(auto)attempt(true);
   form.addEventListener("input",()=>signInPrompt?.abort());
   form.addEventListener("submit",()=>signInPrompt?.abort(),true);
@@ -179,8 +251,21 @@ function inviteMember(){
     if(navigator.share)panel.append(button("Share setup link",()=>navigator.share({url:result.url}),"btn primary"));
   },"Creating…");
 }
-const setupKey = !joinCode&&location.pathname==="/"?location.hash.slice(1):"";
-if (setupKey) history.replaceState(null,"","/");
+function inviteAdmin(){
+  show("Set up admin passkey");
+  panel.append(el("p","hint","Optional remote admin access requires a dedicated passkey and your administrator password each time. Sessions end after 15 minutes. Account security, storage setup and tunnel changes stay private."),
+    el("p","warning","Cloudflare terminates HTTPS at the public address. Your administrator password passes through Cloudflare when you sign in remotely."));
+  const form=el("form");
+  panel.append(form);
+  field(form,"Administrator password","current_password","","password");
+  submit(form,"Create admin link",async({current_password})=>{
+    form.reset();
+    const result=await request("passkey-invite",{operation:"admin",current_password});
+    if(!dialog.open||!panel.contains(form))return;
+    form.replaceWith(el("p","hint","Open this private link on your own device. Never forward it. It expires in 15 minutes. Save the passkey and confirm your administrator password to finish."),
+      guideLink("Open admin setup",result.url),setupValue("Single-use admin link · 15 minutes",result.url));
+  },"Creating…");
+}
 
 function notice(message) {
   clearTimeout(timer);
@@ -226,10 +311,13 @@ async function request(action,data={},key=session) {
     if ($(".online")) $(".online").textContent="Connection lost";
     throw Error("Can’t reach Core. Check that Sketos is running.");
   }
-  if (response.status===401 && key && key===session) {
-    signIn();
-    $("#entry-error").textContent="Your session ended. Sign in again.";
-    throw Error("Your session ended. Sign in again.");
+  if ((response.status===401 || (response.status===403&&action==="status"&&adminDeadline)) && key && key===session) {
+    if(adminDeadline)endAdminSession();
+    else{
+      signIn();
+      $("#entry-error").textContent="Your session ended. Sign in again.";
+    }
+    throw Error($("#entry-error").textContent);
   }
   if (!response.ok) throw Object.assign(Error((await response.text()) || "Request failed."),{status:response.status});
   return response.json();
@@ -263,7 +351,10 @@ function tabAtPath(){
   if(location.pathname==="/admin")return "Overview";
   return appAtPath()||Object.keys(management).find(name=>tabPath(name)===location.pathname)||"Apps";
 }
-function isAdminPage(name){return state?.admin&&Object.hasOwn(management,name);}
+const privatePages=new Set(["Remote Access","Network","Backups","Users & Spaces","Applications"]);
+function isAdminPage(name){
+  return state?.admin&&Object.hasOwn(management,name)&&(!state.remoteAdmin||!privatePages.has(name));
+}
 function metadata(id){
   const app=firstParty[id];
   for(const rel of ["manifest","apple-touch-icon"]){
@@ -284,8 +375,47 @@ function clearModal(){
   panel.replaceChildren();$("#appearance").replaceChildren();
   $("#error").textContent="";
 }
-function signIn(setup=null,auto=false,join=""){
+let adminDeadline=0,adminClock;
+function clearAdminClock(){
+  clearInterval(adminClock);
+  adminDeadline=0;
+  document.body.classList.remove("remote-admin");
+  $("#admin-countdown")?.remove();
+}
+function endAdminSession(){
+  if(location.pathname.startsWith("/admin"))history.replaceState(null,"","/");
+  signIn();
+  $("#entry-error").textContent="Remote admin session ended. Sign in again with your passkey and administrator password.";
+}
+function tickAdminClock(){
+  if(!adminDeadline)return;
+  const seconds=Math.ceil((adminDeadline-Date.now())/1000);
+  if(seconds<=0){endAdminSession();return;}
+  const clock=$("#admin-countdown");
+  clock.textContent="Remote admin · "+Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0")+" remaining";
+}
+function trackAdminSession(data){
+  if(!data.remoteAdmin){
+    if(adminDeadline)clearAdminClock();
+    return;
+  }
+  sessionStorage.removeItem(sessionKey);
+  if(!adminDeadline){
+    const clock=el("div");
+    clock.id="admin-countdown";
+    clock.setAttribute("role","timer");
+    $(".topbar").append(clock);
+    document.body.classList.add("remote-admin");
+    adminClock=setInterval(tickAdminClock,1000);
+  }
+  // A refresh may shorten an active session, but never extend it.
+  const seconds=Number.isInteger(data.adminSecondsLeft)?Math.min(data.adminSecondsLeft,900):0;
+  adminDeadline=Math.min(adminDeadline||Infinity,Date.now()+seconds*1000);
+  tickAdminClock();
+}
+function signIn(setup=null,auto=false,join="",adminSetup=false){
   signInPrompt?.abort();
+  clearAdminClock();
   sessionStorage.removeItem(sessionKey);
   closeAccount();
   clearFloatingMusic();
@@ -308,7 +438,7 @@ function signIn(setup=null,auto=false,join=""){
   if(passkeyOnly){
     form.hidden=true;
     entry.querySelector(".hint").textContent="Use your passkey or open the one-time setup link from your administrator.";
-    passkeyLogin(entry,form,auto,join);
+    passkeyLogin(entry,form,auto,join,adminSetup);
     return;
   }
   if(setup&&!setup.admin)serverFields(form,"Home server");
@@ -354,6 +484,7 @@ function routeLink(name,cls="",symbol){
 }
 function adminLinks(target){
   for(const [name,[symbol]] of Object.entries(management)){
+    if(!isAdminPage(name))continue;
     const b=button(name,()=>navigate(name),"rail-link",symbol);
     if(tab===name)b.setAttribute("aria-current","page");
     target.append(b);
@@ -409,6 +540,8 @@ async function refresh(){
     return;
   }
   if(n!==serial||!session)return;
+  trackAdminSession(data);
+  if(!session)return;
   state=data;
   checkFloatingMusicAccess();
   $("#welcome").hidden=true;$("#entry").replaceChildren();
@@ -571,7 +704,7 @@ function trackChecklist(parts,domain,r,s,secure){
   setupChecklist(test,[
     ["Start the connector",r.running|| (r.enabled?"Retry":"To do")],
     ["Verify member sign-in on cellular",r.running?"Test manually":"Waiting"],
-    ["Confirm only passkey sign-in is offered",r.running?"Test manually":"Waiting"]
+    ["Confirm members sign in with a passkey",r.running?"Test manually":"Waiting"]
   ]);
 }
 function setupStep(parent,n,title,summary,open=false){
@@ -835,7 +968,7 @@ function remoteAccess(){
       host.maxLength=253;host.placeholder="sketos.example.com";host.autocapitalize="none";host.spellcheck=false;
       form.append(help("Use a dedicated subdomain. This saves the address locally. DNS stays unchanged."));
     }else if(operation==="start"){
-      form.append(help("Start the connector for https://"+r.hostname+" and enable it on server restart. Cloudflare can inspect remote traffic. Only household members can sign in here. Keep admin access local."));
+      form.append(help("Start the connector for https://"+r.hostname+" and enable it on server restart. Cloudflare can inspect remote traffic. Admin access stays local unless you set up a dedicated admin passkey."));
       const label=el("label","remote-check"),box=el("input");
       box.type="checkbox";box.required=true;label.append(box," I understand that anyone can reach the sign-in page. Members need a passkey or a private setup link.");form.append(label);
     }else form.append(help("Close the connector and keep it off after a restart. Local access stays available."));
@@ -890,9 +1023,10 @@ function remoteAccess(){
   if(available&&!r.running&&r.configured&&r.hostname)last.append(action("start",r.enabled?"Retry tunnel":"Start tunnel"));
   if(!r.running)last.append(help(r.configured?"Start the tunnel to create a one-time link for your first member.":"Finish the Cloudflare setup first."));
   else{
-    if(available)last.append(button("Create setup link",inviteMember,"btn primary"));
-    last.append(guideLink("Open public address","https://"+r.hostname),help("Open a member’s setup link on their phone to create a passkey. Test on cellular. Password and administrator sign-in stay local."));
-    if(secure)last.append(help("On home Wi-Fi, use this private HTTPS address for direct uploads. Supported browsers can use your public passkey here."));
+    if(available&&!state.systemAccounts)last.append(button("Create setup link",inviteMember,"btn primary"),
+      button("Set up admin passkey",inviteAdmin,"btn","shield"));
+    last.append(guideLink("Open public address","https://"+r.hostname),help("Members use a setup link to create their passkey. Test on cellular. Optional remote admin access requires both your admin passkey and password."));
+    if(secure)last.append(help("On home Wi-Fi, use this private HTTPS address for direct uploads. Members can use their public passkeys here in supported browsers."));
   }
   trackChecklist([domainBody,first,second,last],domain,r,state.httpsSetup||{},secure);
 }
@@ -941,15 +1075,7 @@ function editServer(){
   serverFields(form,state.name,state.hostname);
   submit(form,"Save name",data=>mutate("configure",{...data,warning:state.warning},"Server identity saved"));
 }
-function overview(){
-  const v=state.volume;
-  $("#title").textContent=state.name;
-  actions.append(button("Refresh",refresh,"btn","update"));
-  const online=el("b","online","Online");
-  online.prepend(icon("check"));
-  const status=el("div","status");
-  status.append(online,el("span","",state.devNetwork?"Home network":"This computer only"));
-  view.append(status);
+function overviewSettings(){
   const network=block("Server address");
   line(network,state.devNetwork?.url||location.origin,state.devNetwork?"Available on the same Wi-Fi · HTTP":"Wi-Fi access is off.",
     button("Copy address",async()=>{await copyText(state.devNetwork?.url||location.origin);notice("Local address copied");},"btn","copy"));
@@ -966,18 +1092,30 @@ function overview(){
   if(!state.backups)backups.append(el("p","warning","Core backup list unavailable. Check the backup folder."));
   if(state.appError)backups.append(el("p","warning","The workspace is offline. You can still verify existing copies."));
   if(state.schedule?.error)backups.append(el("p","warning",state.schedule.error));
+}
+function overview(){
+  const v=state.volume;
+  $("#title").textContent=state.name;
+  actions.append(button("Refresh",refresh,"btn","update"));
+  const online=el("b","online","Online");
+  online.prepend(icon("check"));
+  const status=el("div","status");
+  status.append(online,el("span","",state.remoteAdmin?"Remote access":state.devNetwork?"Home network":"This computer only"));
+  view.append(status);
+  if(state.remoteAdmin)view.append(el("p","hint","Use your private address at home to manage accounts, security, applications, storage folders and backups."));
+  else overviewSettings();
   const alerts=el("div");
   view.append(alerts);storageSummary(alerts);
   const metrics=block("Manage server");
   metrics.classList.add("metrics");
   for(const [name,info] of [
     ["Applications",state.appError?"Workspace offline":plural(state.apps.length,"app")+(state.disabled?.length?" · "+state.disabled.length+" installed but off":"")],
-    ["Users & Spaces",plural(state.accounts.length,"user")+" · "+plural(state.spaceDirectory.length,"Space")],
+    ["Users & Spaces",plural(state.accounts?.length,"user")+" · "+plural(state.spaceDirectory?.length,"Space")],
     ["Storage",v?(v.low?"Low space · ":"")+size(v.available)+" free":"Unavailable"],
     ["Import","Add media and review transfers"],
     ["Performance",(state.os==="macos"?"macOS":"Linux")+" · "+state.arch+" · Up "+duration(state.uptime)],
     ["Updates","Sketos Core "+state.version]
-  ])linkRow(metrics,management[name][0],name,info,()=>navigate(name));
+  ])if(isAdminPage(name))linkRow(metrics,management[name][0],name,info,()=>navigate(name));
   const events=block("Recent activity");
   events.firstChild.append(button("View all",()=>navigate("Activity"),"text"));
   activity(events,4);
@@ -1003,13 +1141,13 @@ function importSources(poll){
   }else section.append(el("p","hint","To import from an attached drive, open Sketos from the server Mac’s flame menu."));
   const shortcuts=el("div","import-shortcuts");
   if(state.apps.includes("photos")){
-    shortcuts.append(button("Upload photos",()=>launchImport("photos","upload"),"btn","plus"),
-      button("Scan Photos folder",()=>launchImport("photos","scan"),"btn","search"));
+    shortcuts.append(button("Upload photos",()=>launchImport("photos","upload"),"btn","plus"));
+    if(!state.remoteAdmin)shortcuts.append(button("Scan Photos folder",()=>launchImport("photos","scan"),"btn","search"));
   }
   if(state.apps.includes("music")&&state.apps.includes("files"))shortcuts.append(button("Import music",()=>launchImport("music","upload"),"btn","audio"));
   if(state.apps.includes("files"))shortcuts.append(button("Import file",()=>launchImport("files","upload"),"btn","files"));
   if(shortcuts.childElementCount)section.append(shortcuts);
-  else section.append(button("Enable applications",()=>navigate("Applications"),"text"));
+  else if(!state.remoteAdmin)section.append(button("Enable applications",()=>navigate("Applications"),"text"));
   const destinations=["Photos","Music","Audiobooks"];
   const active=()=>section.isConnected&&tab==="Import";
   async function browse(name){
@@ -1402,7 +1540,8 @@ function logsPage(){
     await poll();
   },"text");
   clear.disabled=true;
-  actions.append(status,button("Refresh",poll,"text","refresh"),clear);
+  actions.append(status,button("Refresh",poll,"text","refresh"));
+  if(!state.remoteAdmin)actions.append(clear);
   view.append(usage,board);
   let timer,busy=false;
   const sections=new Map();
@@ -1559,7 +1698,7 @@ async function storagePlan(){
 }
 function storage() {
   originalsUsage();
-  storagePlan();
+  if(!state.remoteAdmin)storagePlan();
   inventoryPage();
 }
 function backups() {
@@ -1653,6 +1792,10 @@ document.addEventListener("keydown",e=>{
   if(e.key==="Escape"&&!appPicker.hidden){e.preventDefault();closeApps();appToggle.focus();}
 });
 function picker(){
+  if(state.remoteAdmin){
+    view.append(appGrid(true));
+    return;
+  }
   if(!state.appError&&!state.apps.length){
     view.append(el("p","apps-not-setup","Server not setup with Apps yet - contact the server admin."));
     return;
@@ -1775,6 +1918,7 @@ document.querySelectorAll("[data-route]").forEach(b=>b.onclick=e=>{
   e.preventDefault();navigate(b.dataset.route);
 });
 window.addEventListener("popstate",()=>{
+  if(location.pathname==="/"&&location.hash.startsWith("#join-admin=")){location.reload();return;}
   if(!state){if(!session)signIn();else{tab=tabAtPath();refresh();}return;}
   navigate(tabAtPath(),false);
 });
@@ -1790,7 +1934,7 @@ document.addEventListener("keydown",event=>{
 // Background polls, thumbnail requests and ongoing scans are not user input.
 let lastTouch=0,activityTimer;
 function userActivity(event){
-  if(!event.isTrusted||!session||!state||state.logoutMinutes===undefined||document.hidden)return;
+  if(!event.isTrusted||!session||!state||state.remoteAdmin||state.logoutMinutes===undefined||document.hidden)return;
   if(activityTimer)return;
   const key=session;
   const touch=()=>{
@@ -1809,6 +1953,8 @@ async function recheck(){
   try{
     const data=await request("status");
     if(ticket!==serial||state!==old)return;
+    trackAdminSession(data);
+    if(!session)return;
     if(data.appearance&&!$("#appearance").open&&state.appearance===previousChoice){
       state.appearance=data.appearance;
       applyAppearance(data.appearance);
@@ -1833,7 +1979,7 @@ async function recheck(){
     }
   }catch(e){if(ticket===serial&&!dialog.open&&!unsaved(view))showOffline();}
 }
-document.addEventListener("visibilitychange",()=>{if(!document.hidden)recheck();});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){tickAdminClock();recheck();}});
 window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});
 setInterval(recheck,30000);
 // Cookies share authentication within the same browser and origin; the
@@ -1853,12 +1999,11 @@ async function restoreBrowserSession(legacy=false){
   }
   if(!auth?.token)return false;
   if(previous&&previous!==auth.token){clearModal();closeAccount();state=null;++serial;}
-  session=auth.token;
-  sessionStorage.setItem(sessionKey,session);
+  setSession(auth);
   return true;
 }
 window.addEventListener("storage",async event=>{
-  if(event.key!==sessionChangedKey||setupKey)return;
+  if(event.key!==sessionChangedKey||setupKey||$("#admin-unlock,#create-admin-passkey"))return;
   const previous=session;
   try{
     if(await restoreBrowserSession()){
@@ -1886,7 +2031,7 @@ async function start(){
   }catch{
     signIn();$("#entry-error").textContent="Can’t verify this server’s sign-in settings. Reload to try again.";return;
   }
-  if(joinCode&&passkeyOnly){signIn(null,false,joinCode);return;}
+  if(joinCode&&passkeyOnly){signIn(null,false,joinCode,adminJoin);joinCode="";return;}
   if(setupKey&&!passkeyOnly){
     try{signIn(await request("setup",{},setupKey));}
     catch(e){signIn();report(e);}

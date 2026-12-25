@@ -122,9 +122,15 @@ function select({label,name="",value,options=[],multiple=false,disabled=false,ar
   }
   function choose(index){
     const option=input.options[index];if(!option||option.disabled)return;
-    if(multiple)option.selected=!option.selected;else input.value=option.value;
+    if(multiple)option.selected=!option.selected;
+    else{
+      input.value=option.value;
+      // A change handler can close its dialog and blur the trigger. Close
+      // first so blur cannot commit the previously highlighted option again.
+      close();
+    }
     input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));sync();
-    if(!multiple)close();trigger.focus();
+    if(trigger.isConnected)trigger.focus();
   }
   close.owner=element;
   trigger.onclick=()=>opened?close():open();
