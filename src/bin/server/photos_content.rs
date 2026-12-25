@@ -206,7 +206,8 @@ pub(super) async fn content(
                 Some(&format!("photos-preview-{prepare_id}-{prepare_variant}")),
             )?;
             lock(&prepare_host)?.photos_actor(&opened.token)?;
-            let result = opened.catalog.preview_opened(
+            let result = super::images::preview(
+                &opened.catalog,
                 opened.original.try_clone()?,
                 &opened.blob,
                 &opened.root,

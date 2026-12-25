@@ -15,8 +15,11 @@ import tempfile
 import time
 import unittest
 
+import dng_fixture
+
 BINARY=Path(sys.argv.pop(1) if len(sys.argv)>1 and not sys.argv[1].startswith('-') else 'target/debug/hearth-server').resolve()
 CHUNK=4*1024*1024
+GUEST_PART=8*1024*1024
 
 class Photos(unittest.TestCase):
     def setUp(self):
@@ -94,6 +97,37 @@ class Photos(unittest.TestCase):
         headers={'X-Sketos-Album':key}
         return self.request('POST','/guest-api/'+action,body,headers,status,token='')[1]
 
+    def guest_counts(self,key):
+        with sqlite3.connect(self.core/'guest-albums.sqlite') as db:
+            return db.execute("SELECT count,bytes FROM links WHERE digest=?",
+                              (hashlib.sha256(key.encode()).digest(),)).fetchone()
+
+    def guest_part(self,key,transfer,offset,total,data,status=200):
+        headers={'X-Sketos-Album':key,'X-Sketos-Upload':transfer,
+                 'Upload-Offset':str(offset),'Upload-Length':str(total)}
+        _,body=self.request('POST','/guest-api/chunk',data,headers,status,token='')
+        if status==200:return json.loads(body)
+
+    def guest_status(self,key,transfer,status=200):
+        return self.request('POST','/guest-api/upload-status',b'',
+                            {'X-Sketos-Album':key,'X-Sketos-Upload':transfer},status,token='')
+
+    def finish_guest(self,key,transfer,expect_error=False):
+        deadline=time.monotonic()+90
+        while time.monotonic()<deadline:
+            headers,body=self.guest_status(key,transfer,(200,422) if expect_error else 200)
+            if expect_error and 'x-sketos-reference' in headers:
+                self.assertRegex(headers['x-sketos-reference'],r'^[0-9A-F]{8}$')
+                self.assertIn(headers['x-sketos-reason'],('metadata','dimensions','preview'))
+                return
+            value=json.loads(body)
+            if value=={'ok':True}:
+                self.assertFalse(expect_error,'Invalid photo was accepted')
+                return
+            self.assertEqual(value,{'processing':True})
+            time.sleep(.1)
+        self.fail('Guest photo processing timed out')
+
     def test_guest_links_require_manager_and_reject_invalid_uploads(self):
         album=self.photos('create-album',{'title':'Winter'})['id']
         key=self.guest_key(album,'upload')
@@ -116,24 +150,146 @@ class Photos(unittest.TestCase):
         self.guest(key,status=403)
         self.assertEqual(json.loads(self.guest(replacement))['title'],'Winter')
 
-    def test_guest_link_restart_quota_and_expiry(self):
-        album=self.photos("create-album",{"title":"Vacation"})["id"]
-        upload=self.guest_key(album,"upload")
+    def test_guest_link_restart_and_unlimited_activity(self):
+        album=self.photos('create-album',{'title':'Vacation'})['id']
+        upload=self.guest_key(album,'upload')
         self.stop()
+        # Simulate a well-used link without uploading five GiB during CI.
+        count,size=501,5*1024**3+1
+        with sqlite3.connect(self.core/'guest-albums.sqlite') as db:
+            db.execute('UPDATE links SET count=?,bytes=?',(count,size))
         self.start()
-        self.assertEqual(json.loads(self.guest(upload))["remaining"],500)
-        image=(Path(__file__).parents[1]/"tests/fixtures/photos-live.jpg").read_bytes()
-        with sqlite3.connect(self.core/"guest-albums.sqlite") as db:
-            db.execute("UPDATE links SET count=500")
-            db.commit()
-            self.guest(upload,"upload",image,507)
-            db.execute("UPDATE links SET count=0,bytes=?",(5*1024**3-1,))
-            db.commit()
-            self.guest(upload,"upload",image,507)
-            db.execute("UPDATE links SET bytes=0,expires=1")
-            db.commit()
-            self.guest(upload,status=403)
-            self.guest(upload,"upload",image,403)
+        self.assertEqual(json.loads(self.guest(upload))['kind'],'upload')
+        image=(Path(__file__).parents[1]/'tests/fixtures/photos-live.jpg').read_bytes()
+        self.guest(upload,'upload',image)
+        self.assertEqual(self.guest_counts(upload),(count+1,size+len(image)))
+        transfer=uuid.uuid4().hex
+        other=dng_fixture.dng(True)
+        self.assertEqual(self.guest_part(upload,transfer,0,len(other),other),{'processing':True})
+        self.finish_guest(upload,transfer)
+        self.assertEqual(self.guest_counts(upload),(count+2,size+len(image)+len(other)))
+        with sqlite3.connect(self.core/'guest-albums.sqlite') as db:
+            db.execute('UPDATE links SET expires=1')
+        self.guest(upload,status=403)
+        self.guest(upload,'upload',image,403)
+        self.guest_status(upload,transfer,403)
+        self.guest_part(upload,transfer,0,len(other),other,403)
+
+    def test_guest_chunked_dng_replay_and_gallery(self):
+        album=self.photos('create-album',{'title':'Camera originals'})['id']
+        upload=self.guest_key(album,'upload')
+        transfer=uuid.uuid4().hex
+        # Pad the embedded-preview fixture past the old 95 MiB ceiling.
+        # Generate one part at a time and verify the complete original on disk.
+        first=dng_fixture.dng(True).ljust(GUEST_PART,b'\0')
+        tail=bytes(19)
+        total=12*GUEST_PART+len(tail)
+        expected=hashlib.sha256()
+        for index in range(12):
+            part=first if index==0 else bytes(GUEST_PART)
+            offset=index*GUEST_PART
+            expected.update(part)
+            receipt=self.guest_part(upload,transfer,offset,total,part)
+            self.assertEqual(receipt,{'offset':offset+GUEST_PART})
+            if index==0:
+                self.assertEqual(self.guest_part(upload,transfer,offset,total,part),receipt)
+                self.guest_part(upload,transfer,offset,total,part[:-1]+b'x',409)
+        self.assertEqual(self.guest_counts(upload),(0,0))
+        self.assertEqual(self.photos('album-items',dict(album=album))['items'],[])
+        offset=total-len(tail)
+        expected.update(tail)
+        self.assertEqual(self.guest_part(upload,transfer,offset,total,tail),{'processing':True})
+        self.finish_guest(upload,transfer)
+        self.assertEqual(self.guest_part(upload,transfer,offset,total,tail),{'ok':True})
+        self.guest_part(upload,transfer,offset,total,b'x'*len(tail),409)
+        self.assertEqual(self.guest_counts(upload),(1,total))
+        item,=self.photos('album-items',dict(album=album))['items']
+        original=self.core/'Data'/'Photos'/item['path']
+        with original.open('rb') as f:
+            actual=hashlib.sha256()
+            for block in iter(lambda:f.read(1024*1024),b''):actual.update(block)
+        self.assertEqual(actual.digest(),expected.digest())
+        fields=self.photos('info-cached',{'id':item['id']})
+        self.assertEqual(fields['Hearth:CameraModel'],'Fixture Camera')
+        self.assertAlmostEqual(fields['Hearth:Location']['latitude'],40.25)
+        view=self.guest_key(album,'view')
+        self.guest_status(view,transfer,403)
+        self.guest_part(view,transfer,offset,total,tail,403)
+        position,=json.loads(self.guest(view))['photos']
+        preview=self.guest(view,'preview/'+position)
+        self.assertTrue(preview.startswith(b'\xff\xd8'))
+        self.assertNotIn(b'Fixture Camera',preview)
+
+    def test_guest_chunks_require_the_same_live_link(self):
+        a,b=[self.photos('create-album',{'title':title})['id'] for title in ('One','Two')]
+        upload,other=self.guest_key(a,'upload'),self.guest_key(b,'upload')
+        transfer=uuid.uuid4().hex
+        jpg=(Path(__file__).parents[1]/'tests/fixtures/photos-live.jpg').read_bytes()
+        first=jpg.ljust(GUEST_PART,b'\0')
+        total=GUEST_PART+1
+        self.guest_status(upload,transfer,409)
+        self.guest_part(upload,transfer,GUEST_PART,total,b'x',409)
+        self.guest_part(upload,transfer,0,total,first)
+        self.guest_status(other,transfer,409)
+        self.guest_part(other,transfer,GUEST_PART,total,b'x',409)
+        self.guest_part(upload,transfer,GUEST_PART,total+1,b'xx',409)
+        self.photos('guest-revoke',dict(album=a,kind='upload'))
+        self.guest_status(upload,transfer,403)
+        self.guest_part(upload,transfer,GUEST_PART,total,b'x',403)
+        second=uuid.uuid4().hex
+        self.guest_part(other,second,0,total,first)
+        with sqlite3.connect(self.core/'guest-albums.sqlite') as db:
+            db.execute('UPDATE links SET expires=1')
+        self.guest_status(other,second,403)
+        self.guest_part(other,second,GUEST_PART,total,b'x',403)
+        for album in (a,b):
+            self.assertEqual(self.photos('album-items',dict(album=album))['items'],[])
+
+    def test_guest_contributor_label_is_scoped_and_optional(self):
+        album=self.photos('create-album',{'title':'Codes'})['id']
+        upload=self.guest_key(album,'upload')
+        contributor=uuid.uuid4().hex
+        headers={'X-Sketos-Album':upload,'X-Sketos-Contributor':contributor}
+        def label():
+            _,data=self.request('POST','/guest-api/info',headers=headers,token='')
+            return json.loads(data)['contributor']
+        guest=label()
+        self.assertRegex(guest,r'^Guest [0-9A-F]{8}$')
+        self.assertEqual(label(),guest)
+        photo=(Path(__file__).parents[1]/'tests/fixtures/photos-live.jpg').read_bytes()
+        transfer=uuid.uuid4().hex
+        headers['X-Sketos-Upload']=transfer
+        self.request('POST','/guest-api/chunk',photo,{**headers,'Upload-Offset':'0',
+                     'Upload-Length':str(len(photo))},token='')
+        self.guest_status(upload,transfer,409)
+        for _ in range(150):
+            _,data=self.request('POST','/guest-api/upload-status',headers=headers,token='')
+            if json.loads(data).get('ok'):break
+            time.sleep(.1)
+        else:self.fail('Timed out waiting for a labeled guest photo')
+        row,=self.photos('guest-links')['albums']
+        self.assertEqual(row['contributors'],[{'label':guest,'count':1}])
+        item,=self.photos('album-items',dict(album=album))['items']
+        self.assertIn(guest.split()[1],item.get('source') or item['name'])
+        view=self.guest_key(album,'view')
+        self.assertNotIn(guest.encode(),self.guest(view))
+        headers['X-Sketos-Album']=self.guest_key(album,'upload')
+        self.assertNotEqual(label(),guest)
+        self.assertEqual(self.photos('guest-links')['albums'][0]['contributors'],[])
+
+    def test_guest_chunk_validation_and_processing_failure(self):
+        album=self.photos('create-album',{'title':'Checks'})['id']
+        upload=self.guest_key(album,'upload')
+        for transfer,offset,total in [('not-an-id',0,1),('A'*32,0,1),(uuid.uuid4().hex,0,0),
+                                      (uuid.uuid4().hex,-1,1),(uuid.uuid4().hex,1,1),
+                                      (uuid.uuid4().hex,0,GUEST_PART+1)]:
+            self.guest_part(upload,transfer,offset,total,b'x',(400,409,413))
+        transfer=uuid.uuid4().hex
+        broken=b'\xff\xd8\xff\xe0'+bytes(100)
+        self.assertEqual(self.guest_part(upload,transfer,0,len(broken),broken),{'processing':True})
+        self.finish_guest(upload,transfer,expect_error=True)
+        self.assertEqual(self.guest_counts(upload),(0,0))
+        self.assertEqual(self.photos('album-items',dict(album=album))['items'],[])
 
     def test_guest_retains_private_original_and_shares_only_clean_preview(self):
         album=self.photos('create-album',{'title':'Holiday'})['id']
@@ -173,6 +329,72 @@ class Photos(unittest.TestCase):
         self.assertEqual(self.guest(view,'preview/'+public_id),preview)
         self.photos('tag-photos',dict(album=album,ids=[item['id']],enabled=False))
         self.guest(view,'preview/'+public_id,status=404)
+
+    def test_guest_dng_keeps_raw_and_shares_clean_jpeg(self):
+        for embedded in (False,True):
+            with self.subTest(embedded=embedded):
+                original=dng_fixture.dng(embedded)
+                title='Bayer' if embedded else 'Linear'
+                album=self.photos('create-album',{'title':title})['id']
+                upload=self.guest_key(album,'upload')
+                self.assertEqual(json.loads(self.guest(upload,'upload',original)),{'ok':True})
+                item,=self.photos('album-items',dict(album=album))['items']
+                self.assertEqual(item['kind'],'photo')
+                self.assertEqual(Path(item['name']).suffix.lower(),'.dng')
+                fields=self.photos('info-cached',{'id':item['id']})
+                self.assertEqual(fields['Hearth:CameraModel'],'Fixture Camera')
+                self.assertAlmostEqual(fields['Hearth:Location']['latitude'],40.25)
+                self.assertAlmostEqual(fields['Hearth:Location']['longitude'],-73.75)
+                ticket,cookie=self.ticket(item['id'])
+                self.assertEqual(self.request('GET',ticket['url'],headers={'Cookie':cookie},token='')[1],original)
+                for variant in ('thumbnail','preview'):
+                    _,fresh=self.request('GET',ticket[variant]+'?refresh=true',headers={'Cookie':cookie},token='')
+                    self.assertTrue(fresh.startswith(b'\xff\xd8'))
+                    size=subprocess.check_output(['exiftool','-s3','-ImageSize','-'],input=fresh).strip()
+                    self.assertEqual(size,b'80x60' if embedded else b'64x48')
+                view=self.guest_key(album,'view')
+                position,=json.loads(self.guest(view))['photos']
+                preview=self.guest(view,'preview/'+position)
+                tags,=json.loads(subprocess.check_output([
+                    'exiftool','-j','-n','-FileType','-GPS:All','-Model','-'
+                ],input=preview))
+                self.assertEqual(tags['FileType'],'JPEG')
+                self.assertEqual(set(tags),{'SourceFile','FileType'})
+
+    def test_guest_multi_image_jpeg(self):
+        album=self.photos('create-album',{'title':'JPEG'})['id']
+        upload=self.guest_key(album,'upload')
+        # Some cameras append a second JPEG. Keep both images in the original.
+        jpg=(Path(__file__).resolve().parents[1]/'tests/fixtures/photos-live.jpg').read_bytes()
+        self.guest(upload,'upload',jpg+jpg)
+        item,=self.photos('album-items',dict(album=album))['items']
+        ticket,cookie=self.ticket(item['id'])
+        self.assertEqual(self.request('GET',ticket['url'],headers={'Cookie':cookie},token='')[1],jpg+jpg)
+        view=self.guest_key(album,'view')
+        position,=json.loads(self.guest(view))['photos']
+        self.assertEqual(self.guest(view,'preview/'+position).count(b'\xff\xd8'),1)
+
+    def test_guest_dng_rejects_plain_tiff_and_missing_pixels(self):
+        album=self.photos('create-album',{'title':'Raw photos'})['id']
+        upload=self.guest_key(album,'upload')
+        self.guest(upload,'upload',dng_fixture.rgb_tiff(),(415,422))
+        # Leave the valid DNG directory and camera tags, but strip all pixel data.
+        raw=dng_fixture.dng()
+        tags,=json.loads(subprocess.check_output(['exiftool','-j','-n','-StripOffsets','-'],input=raw))
+        offset=int(str(tags['StripOffsets']).split()[0])
+        head,_=self.request('POST','/guest-api/upload',raw[:offset],{'X-Sketos-Album':upload},422,token='')
+        self.assertEqual(head['x-sketos-reason'],'preview')
+        reference=head['x-sketos-reference']
+        self.assertRegex(reference,r'^[0-9A-F]{8}$')
+        entries=next(log['entries'] for log in self.api('logs')['sections'] if log['id']=='media')
+        message,=[row['message'] for row in entries if reference in row['message']]
+        self.assertIn('preview',message)
+        self.assertIn('dng',message)
+        self.assertIn('422',message)
+        for private in (upload,album,'Raw photos','Fixture Camera','40.25','-73.75'):
+            self.assertNotIn(private,message)
+        self.assertEqual(self.photos('album-items',dict(album=album))['items'],[])
+        self.assertEqual(self.guest_counts(upload),(0,0))
 
     def test_guest_view_is_a_snapshot_and_can_be_revoked_independently(self):
         album=self.photos('create-album',{'title':'Reunion'})['id']

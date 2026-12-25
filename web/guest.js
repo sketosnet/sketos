@@ -2,18 +2,32 @@
 (() => {
   const el = id => document.getElementById(id);
   const storageKey = "sketos-guest-album";
+  const contributorKey = "sketos-guest-contributor";
   const validKey = /^[0-9a-f]{64}$/;
-  let key = location.hash.slice(1);
+  function randomId() {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  }
+  let key = location.hash.slice(1), contributor = "";
   // Keep the link out of requests, history and the address bar. A fresh visit
   // to /guest without a link must not open a previous guest's album.
   if (location.hash) {
     history.replaceState({guest: true}, "", location.pathname);
     try {
       sessionStorage.removeItem(storageKey);
+      sessionStorage.removeItem(contributorKey);
       if (validKey.test(key)) sessionStorage.setItem(storageKey, key);
     } catch {}
   } else if (history.state?.guest) {
-    try { key = sessionStorage.getItem(storageKey) || ""; } catch {}
+    try {
+      key = sessionStorage.getItem(storageKey) || "";
+      contributor = sessionStorage.getItem(contributorKey) || "";
+    } catch {}
+  }
+  // One random label per link in this tab, independent of the link secret.
+  if (validKey.test(key) && !/^[0-9a-f]{32}$/.test(contributor)) {
+    contributor = randomId();
+    try { sessionStorage.setItem(contributorKey, contributor); } catch {}
   }
   window.addEventListener("hashchange", () => location.reload());
   window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });
@@ -22,56 +36,116 @@
   let cleanup = () => {};
   function unavailable() {
     key = "";
-    try { sessionStorage.removeItem(storageKey); } catch {}
+    try {
+      sessionStorage.removeItem(storageKey);
+      sessionStorage.removeItem(contributorKey);
+    } catch {}
     if (viewer.open) viewer.close();
     cleanup();
     el("upload").hidden = el("gallery").hidden = true;
     el("title").textContent = "Album unavailable";
     el("details").textContent = "This link may be incomplete, expired or turned off. Ask the organizer for a new link.";
   }
-  async function request(path, body) {
+  async function request(path, body, extraHeaders) {
+    const transfer = path === "chunk" || path === "upload-status";
+    const headers = {"X-Sketos-Album": key, ...extraHeaders};
+    if (transfer || path === "info") headers["X-Sketos-Contributor"] = contributor;
     const response = await fetch("/guest-api/" + path, {
-      method: "POST", headers: {"X-Sketos-Album": key}, body,
+      method: "POST", headers, body,
       credentials: "omit", cache: "no-store", redirect: "error"
     });
     if (response.status === 401 || response.status === 403 ||
-        (response.status === 404 && !path.startsWith("preview/"))) unavailable();
-    if (!response.ok) throw response.status;
+        (response.status === 404 && path === "info")) unavailable();
+    if (!response.ok) throw transfer ? response : response.status;
     return response;
   }
 
-  function uploads(remaining) {
+  function uploadError(error) {
+    if (error instanceof Response) {
+      switch (error.headers.get("x-sketos-reason")) {
+        case "metadata": return "Couldn’t read the photo’s details. Choose the original in Files or send a JPEG copy.";
+        case "dimensions": return "Unsupported image dimensions. Try sending a smaller JPEG copy.";
+        case "preview": return "Couldn’t create a preview. Export this photo as a JPEG and send that copy.";
+        case "import": return "Couldn’t save this photo. Retry, then ask the organizer for help if it still fails.";
+      }
+      error = error.status;
+    }
+    return ({
+      413: "Server rejected this upload", 415: "Unsupported format", 422: "Couldn’t read this photo",
+      409: "Upload interrupted. Retry to restart this photo.", 429: "Too many uploads",
+      507: "The server is low on space. Let the organizer know."
+    })[error] || "Couldn’t confirm upload";
+  }
+
+  const chunkBytes = 8 * 1024 * 1024;
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  async function transferPhoto(item, report) {
+    const {file} = item;
+    // Only advance once the server acknowledges a slice. A lost reply can be
+    // retried with the same ID and offset, including after the last slice.
+    const transfer = item.transfer ??= {id: randomId(), offset: 0};
+    let retries = 0;
+    while (key) {
+      const {offset, id} = transfer;
+      const saving = offset === file.size;
+      report(offset, retries);
+      if (retries || saving) await delay(1000 * (retries || 1));
+      if (!key) return;
+      try {
+        const headers = {"X-Sketos-Upload": id};
+        const end = Math.min(offset + chunkBytes, file.size);
+        let body;
+        if (!saving) {
+          headers["Upload-Offset"] = String(offset);
+          headers["Upload-Length"] = String(file.size);
+          body = file.slice(offset, end);
+        }
+        const response = await request(saving ? "upload-status" : "chunk", body, headers);
+        const result = await response.json();
+        if (result.ok === true) return;
+        if (end === file.size ? result.processing !== true : result.offset !== end) {
+          throw new Error("Missing upload acknowledgement");
+        }
+        transfer.offset = end;
+        retries = 0;
+      } catch (error) {
+        const status = error instanceof Response ? error.status : 0;
+        const transient = !status || status === 408 || status === 429 || (status >= 500 && status !== 507);
+        if (!transient) item.transfer = null;
+        if (!transient || retries >= 2) throw error;
+        retries++;
+      }
+    }
+  }
+
+  function uploads(label) {
     const choose = el("choose"), send = el("send"), files = el("files");
     const progress = el("progress"), status = el("status");
     let pending = [];
     el("upload").hidden = false;
+    if (label) {
+      el("contributor").textContent = label;
+      el("identity").hidden = false;
+    }
     function update() {
-      choose.disabled = !remaining;
+      choose.disabled = send.disabled = false;
       choose.classList.toggle("primary", !pending.length);
       choose.textContent = pending.length ? "Change selection" : "Choose photos";
-      send.hidden = !pending.length || !remaining;
-      send.disabled = pending.length > remaining;
-      if (send.disabled || !remaining) {
-        status.className = "error";
-        status.textContent = remaining
-          ? "This link can accept " + remaining + " more. Choose fewer photos."
-          : "This link has reached its upload limit. Ask the organizer for a new link.";
-      }
+      send.hidden = !pending.length;
     }
     choose.onclick = () => files.click();
     files.onchange = () => {
       if (!files.files.length || choose.disabled) return;
       el("queue").replaceChildren();
       status.className = status.textContent = "";
-      progress.hidden = true;
       pending = [];
       for (const file of files.files) {
         const row = document.createElement("li"), label = document.createElement("span");
         row.append(file.name, label);
         el("queue").append(row);
-        if (file.size > 32 * 1024 * 1024 || !file.size) {
+        if (!file.size) {
           row.className = "error";
-          label.textContent = file.size ? "Too large to send" : "Empty file";
+          label.textContent = "Empty file";
         } else {
           label.textContent = "Ready";
           pending.push({file, row, label});
@@ -88,41 +162,36 @@
     };
     send.onclick = async () => {
       choose.disabled = send.disabled = true;
-      progress.max = pending.length;
-      progress.value = 0;
       progress.hidden = false;
       status.className = "";
       const failed = [];
-      for (const item of pending) {
+      for (const [index, item] of pending.entries()) {
         const {file, row, label} = item;
         if (!key) return;
-        status.textContent = "Sending " + (progress.value + 1) + " of " + pending.length + "… Keep this page open.";
         row.className = "";
-        label.textContent = "Sending…";
+        progress.max = file.size;
         try {
-          // Send the selected File untouched so embedded camera and GPS tags survive.
-          const result = await (await request("upload", file)).json();
-          if (!result.ok) throw 422;
+          await transferPhoto(item, (offset, retries) => {
+            const saving = offset === file.size;
+            const percent = Math.floor(100 * offset / file.size);
+            const action = retries ? "Retrying" : saving ? "Saving" : "Sending";
+            if (saving) progress.removeAttribute("value");
+            else progress.value = offset;
+            label.textContent = action + (saving ? "…" : " " + percent + "%");
+            status.textContent = action + " " + (index + 1) + " of " + pending.length +
+              (saving ? "…" : " · " + percent + "%.") + " Keep this page open.";
+          });
+          if (!key) return;
           label.textContent = "Sent";
-          remaining--;
         } catch (error) {
           if (!key) return;
           row.className = "error";
-          label.textContent = ({
-            413: "Too large to send", 415: "Unsupported format", 422: "Couldn’t read this photo",
-            409: "Album busy", 429: "Too many uploads", 507: "Album full"
-          })[error] || "Couldn’t confirm upload";
+          const ref = error instanceof Response && error.headers.get("x-sketos-reference");
+          label.textContent = uploadError(error) + (ref && /^[0-9A-F]{8}$/.test(ref) ? " Ref " + ref : "");
           failed.push(item);
-          if (error === 507) {
-            remaining = 0;
-            for (const rest of pending.slice(progress.value + 1)) rest.label.textContent = "Not sent";
-            progress.hidden = true;
-            update();
-            return;
-          }
         }
-        progress.value++;
       }
+      progress.hidden = true;
       const sent = pending.length - failed.length;
       pending = failed;
       status.className = failed.length ? "error" : "";
@@ -275,7 +344,7 @@
       el("details").textContent = caption + "Link expires " + expiry.toLocaleString(undefined, {
         dateStyle: "medium", timeStyle: "short"
       });
-      if (album.kind === "upload") uploads(album.remaining);
+      if (album.kind === "upload") uploads(album.contributor);
       else gallery(album.photos);
       function checkExpiry() {
         const delay = expiry - Date.now();

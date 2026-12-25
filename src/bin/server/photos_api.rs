@@ -2,6 +2,8 @@
 use super::{Host, service};
 #[path = "photos_content.rs"]
 mod media;
+#[path = "guest_images.rs"]
+mod images;
 #[path = "guest.rs"]
 mod guest;
 use axum::{

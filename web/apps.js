@@ -1371,7 +1371,7 @@ async function openPhotos(){
     return response.json();
   }
   let shared=true,months={},total=0,activeTag=null,tagCollections=[],tagLoading=null,tagDirty=false,placeCollections=[],placesLoading=null;
-  const menuFilters={Tags:{query:"",open:true},Places:{query:"",open:true}};
+  const menuFilters={Albums:{query:"",open:true},Tags:{query:"",open:true},Places:{query:"",open:true}};
   const previewMemory=new Map(),exifMemory=new Map(),photoTagWrites=new Map(),rotationById=new Map(),confirmedRotation=new Map(),rotationWrites=new Map();
   let placesDirty=false;
   function collectionName(){return activeTag?.name||photoSpaces.find(a=>a.id===spaceId)?.name||"Library";}
@@ -1774,6 +1774,43 @@ async function openPhotos(){
     const last=startFolder??(localStorage.getItem(remembered)||"");
     try{await browse(last);}catch(error){if(!last)throw error;await browse("");}
   }
+  function albumForm(pane,afterCreate,action){
+    const form=el("form","photo-album-form"),name=field(form,"Album name","title");
+    name.maxLength=64;
+    name.placeholder="Christmas photos";
+    form.append(el("small","","This creates a private Photos Space. Only you can open it until you add members or create a guest link."));
+    submit(form,"Create album",async({title})=>{
+      title=title.trim();
+      if(!title||new TextEncoder().encode(title).length>64)throw Error("Enter a short album name.");
+      if(state.spaceDirectory?.some(a=>a.name.toLowerCase()===title.toLowerCase()))throw Error("A Space already has that name. Choose another name.");
+      pane.inert=true;
+      try{
+        const {id}=await call("create-album",{title});
+        delete form.dataset.dirty;
+        if(!form.isConnected||!dialog.open)return;
+        menuFilters.Albums.query="";
+        const open=async()=>{
+          const status=await request("status");
+          if(!root.isConnected)return;
+          state=status;
+          // A menu refresh started before creation may still be in flight.
+          if(spacesLoading)await spacesLoading.catch(()=>{});
+          await loadSpaces();
+          if(pane.isConnected&&dialog.open)await afterCreate(id);
+        };
+        form.replaceWith(el("p","hint","Album created."),button(action,open));
+        await open();
+      }finally{pane.inert=false;}
+    },"Creating…");
+    return form;
+  }
+  function newAlbum(){
+    photoPane("New album");
+    const pane=el("div");
+    pane.append(albumForm(pane,selectCollection,"Open album"));
+    panel.append(pane);
+    pane.querySelector("input").focus();
+  }
   async function guestLinks(back=mainMenu,initial=spaceId){
     photoPane("Guest links",back);
     const pane=el("div","photo-guest"),loading=el("p","hint","Loading albums…");
@@ -1813,27 +1850,7 @@ async function openPhotos(){
         content.replaceChildren();
         const album=data.albums.find(a=>a.id===id);
         if(!album){
-          const form=el("form"),name=field(form,"Album name","title");
-          name.placeholder="Christmas photos";
-          form.append(el("small","","This creates a Photos Space that only you belong to. You can create links next."));
-          submit(form,"Create album",async({title})=>{
-            title=title.trim();
-            if(!title||new TextEncoder().encode(title).length>64)throw Error("Enter a short album name.");
-            if(state.spaceDirectory?.some(a=>a.name.toLowerCase()===title.toLowerCase()))throw Error("A Space already has that name. Choose another name.");
-            pane.inert=true;
-            try{
-              const result=await call("create-album",{title});
-              delete form.dataset.dirty;
-              if(!open())return;
-              form.replaceWith(el("p","hint","Album created."),button("Manage links",()=>guestLinks(back,result.id)));
-              const status=await request("status");
-              if(!root.isConnected)return;
-              state=status;
-              await loadSpaces();
-              if(open())await guestLinks(back,result.id);
-            }finally{pane.inert=false;}
-          },"Creating…");
-          content.append(form);
+          content.append(albumForm(pane,id=>guestLinks(back,id),"Manage links"));
           return;
         }
         content.append(button("Review album",async()=>{
@@ -1844,12 +1861,37 @@ async function openPhotos(){
       choose();
       if(focusAfter)pane.querySelector('[data-kind="'+focusAfter+'"] .btn')?.focus();
     }
+    function contributors(album){
+      const box=el("section","photo-contributors"),head=el("div");
+      const refresh=button("Refresh",async()=>{
+        const data=await call("guest-links");
+        if(!open()||!box.isConnected)return;
+        draw(data,album.id);
+        pane.querySelector(".photo-contributors button")?.focus({preventScroll:true});
+      },"text","update");
+      refresh.setAttribute("aria-label","Refresh contributors");
+      head.append(el("strong","","Contributors"),refresh);
+      box.append(head);
+      if(!album.contributors?.length){
+        box.append(el("small","","Guest labels appear here after uploads."));
+        return box;
+      }
+      const list=el("ul");
+      list.setAttribute("aria-label","Contributors to this upload link, most recent first");
+      for(const {label,count} of album.contributors){
+        const row=el("li");
+        row.append(el("span","",label),el("small","",plural(count,"upload")));
+        list.append(row);
+      }
+      box.append(list,el("small","","Ask a guest for their anonymous code. In a photo’s Info, look for that code under Original Name."));
+      return box;
+    }
     function section(album,kind,isPublic){
       const upload=kind==="upload",link=album[kind],box=el("section","photo-guest-link");
       box.dataset.kind=kind;
       box.append(el("h3","",upload?"Collect photos":"Share a gallery"),
-        el("p","hint",upload?"Guests can add photos only. Album members can see embedded GPS and camera details.":"Review the album first. Guests see previews of the current photos, up to 500. Videos, originals, metadata and future uploads stay private."));
-      if(upload)box.append(el("small","","JPEG, PNG or HEIC · 32 MiB each · 500 photos or 5 GiB per link"));
+        el("p","hint",upload?"Anyone with the upload link can add photos and use your server’s storage. Album members can see embedded GPS and camera details.":"Review the album first. Guests see previews of the current photos. Videos, originals, metadata and future uploads stay private."));
+      if(upload)box.append(el("small","","Accepts JPEG, PNG, HEIC/HEIF and DNG."));
       const label=kind+" link";
       async function change(revoke){
         const proceed=revoke?"Revoke the "+label+" for “"+album.name+"”? This stops access through this link. All photos stay in your album.":
@@ -1874,10 +1916,11 @@ async function openPhotos(){
       if(isPublic&&link.local)box.append(el("p","warning","This is a local link. Replace it to share over the internet."));
       else if(!link.url)box.append(el("p","warning","This link’s public address is unavailable. Replace it to use the current address."));
       if(link.url)linkActions(box,album,link,upload,label);
-      const options=el("div","app-controls");
+      const options=el("div","app-controls photo-guest-options");
       options.append(button(upload?"Replace link":"Refresh gallery",()=>change(false),"text"),
         button("Revoke "+label,()=>change(true),"text archive-action"));
       box.append(options);
+      if(upload)box.append(contributors(album));
       return box;
     }
     function linkActions(box,album,link,upload,label){
@@ -1903,7 +1946,7 @@ async function openPhotos(){
   function uploadPhotos(back=mainMenu){
     photoPane("Upload",back);
     const form=el("form"),input=field(form,"Photos, videos and sidecars","files","","file");
-    input.multiple=true;input.accept="image/*,video/*,.aae,.xmp";
+    input.multiple=true;input.accept="image/*,video/*,.dng,.aae,.xmp";
     const count=el("small","hint");
     const eligible=file=>!file.webkitRelativePath||(!file.webkitRelativePath.split("/").some(part=>part.startsWith("."))&&/\.(aae|xmp|jpe?g|hei[cf]|png|gif|webp|avif|tiff?|dng|cr2|nef|arw|mov|mp4|m4v|webm|mkv)$/i.test(file.name));
     if("webkitdirectory" in input){
@@ -2331,7 +2374,7 @@ async function openPhotos(){
     status.textContent=label+" · "+(shared&&total!==null?countText(total):rows.length+" loaded");
     if(!rows.length){
       const filtered=activeTag||shared&&(camera.input.value||placeName||mediaType.input.value||captureYear.input.value);
-      const empty=el("div","empty",activeTag?"No photos with this tag.":filtered?"No matches. Try another year or media type.":spaceId?"This Space is empty. Select photos in Library and choose Add to Space.":"Upload a photo to get started.");
+      const empty=el("div","empty",activeTag?"No photos with this tag.":filtered?"No matches. Try another year or media type.":spaceId?"Select photos in Library, choose Add to Space, then choose “"+label+"”.":"Upload a photo to get started.");
       if(!filtered)empty.append(button(spaceId?"View Library":"Upload photos",spaceId?showShared:()=>uploadPhotos(),"text"));
       list.append(empty);
     }
@@ -3543,7 +3586,8 @@ async function openPhotos(){
     menu.replaceChildren(panel.querySelector("#modal-title"));
     renderPhotoMenu();
     panel.append(menu);
-    if(!photoSpaces.length)loadSpaces().catch(report);
+    // Guest uploads and changes by other members can update album counts.
+    loadSpaces().catch(report);
     loadTags().catch(()=>{});loadMenuPlaces().catch(()=>{});
     const requestId=++menuRequest;
     call("menu-counts").then(counts=>{
@@ -3552,7 +3596,7 @@ async function openPhotos(){
       updateCounts();
     }).catch(()=>{
       if(requestId!==menuRequest)return;
-      for(const note of menu.querySelectorAll(".collection-count")){
+      for(const note of menu.querySelectorAll('[data-key="library"],[data-key="sharedTrash"]')){
         note.textContent="Count unavailable";
         note.closest("button").setAttribute("aria-description",note.textContent);
       }
@@ -3729,6 +3773,20 @@ async function openPhotos(){
       function fill(){list.replaceChildren();for(const row of items.filter(row=>row.name.toLocaleLowerCase().includes(prefs.query.trim().toLocaleLowerCase())))list.append(makeRow(row));if(!list.childElementCount)list.append(el("p","hint",prefs.query?"No matches.":"No "+name.toLowerCase()+" yet."));updateCounts();}
       search.oninput=()=>{prefs.query=search.value;fill();};details.append(summary,search,list);if(manage)details.append(manage);links.append(details);fill();
     }
+    // Match Photos' album list, including membership in Spaces used by other apps.
+    // Guest links are optional and cover only a subset of these albums.
+    const albums=photoSpaces.filter(a=>!a.system&&!a.id.startsWith("home:"));
+    const create=button("New album",newAlbum,"text photo-new-album","plus");
+    searchableSection("Albums",albums,album=>{
+      const link=counted(item(album.name,()=>selectCollection(album.id),"photos"),"album",album.id);
+      if(spaceId===album.id)link.setAttribute("aria-current","page");
+      if(album.manager!==state.user||album.apps?.length!==1||album.apps[0]!=="photos")return link;
+      const row=el("div","photo-album-row"),manage=button("",()=>guestLinks(mainMenu,album.id),"icon","people");
+      manage.title="Guest links for "+album.name;
+      manage.setAttribute("aria-label",manage.title);
+      row.append(link,manage);
+      return row;
+    },create);
     searchableSection("Tags",tagCollections,tag=>{
       const link=counted(item(tag.name,()=>selectTag(tag),"tag"),"tag");link.querySelector(".collection-count").dataset.tagId=tag.id;if(activeTag?.id===tag.id)link.setAttribute("aria-current","page");return link;
     });

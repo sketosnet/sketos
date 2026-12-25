@@ -41,9 +41,10 @@ class Remote(fixture.LargeFiles):
             if (self.folder/"observed").exists():break
             time.sleep(.03)
         addr=re.search(r"http://(127[.]0[.]0[.]1:[0-9]+)",(self.folder/"observed").read_text())[1]
-        def send(path,key,body=b"",status=200,edge="a"*64):
+        def send(path,key,body=b"",status=200,edge="a"*64,extra=None):
             con=http.client.HTTPConnection(addr,timeout=15)
             headers={"Host":DOMAIN,"Origin":"https://"+DOMAIN,"X-Hearth-Edge":edge,"X-Sketos-Album":key}
+            headers.update(extra or {})
             con.request("POST",path,body,headers)
             response=con.getresponse()
             data=response.read()
@@ -57,13 +58,38 @@ class Remote(fixture.LargeFiles):
         self.assertEqual(url,"https://"+DOMAIN+"/guest")
         send("/guest-api/info",upload,status=403,edge="b"*64)
         self.assertEqual(json.loads(send("/guest-api/info",upload))["kind"],"upload")
-        send("/guest-api/upload",upload,(Path(__file__).parents[1]/"tests/fixtures/photos-live.jpg").read_bytes())
+        image=(Path(__file__).parents[1]/"tests/fixtures/photos-live.jpg").read_bytes()
+        send("/guest-api/upload",upload,image)
+        # A proxied guest can send separate requests and poll without a cookie.
+        part=8*1024**2
+        transfer={"X-Sketos-Upload":"cd"*16}
+        first={**transfer,"Upload-Offset":"0","Upload-Length":str(part+1)}
+        last={**first,"Upload-Offset":str(part)}
+        chunk="/guest-api/chunk"
+        poll="/guest-api/upload-status"
+        send(chunk,private,b"x",403,extra=last)
+        ack=send(chunk,upload,image.ljust(part,b"\0"),extra=first)
+        self.assertEqual(json.loads(ack),{"offset":part})
+        send(chunk,upload,b"\0",403,edge="b"*64,extra=last)
+        self.assertEqual(json.loads(send(chunk,upload,b"\0",extra=last)),{"processing":True})
+        send(poll,upload,status=403,edge="b"*64,extra=transfer)
+        deadline=time.monotonic()+60
+        while time.monotonic()<deadline:
+            result=json.loads(send(poll,upload,extra=transfer))
+            if result=={"ok":True}:break
+            self.assertEqual(result,{"processing":True})
+            time.sleep(.1)
+        else:self.fail("Guest upload through the connector timed out")
         _,view=create("view")
-        photo,=json.loads(send("/guest-api/info",view))["photos"]
-        self.assertTrue(send("/guest-api/preview/"+photo,view).startswith(b"\xff\xd8"))
+        send(poll,view,status=403,extra=transfer)
+        photos=json.loads(send("/guest-api/info",view))["photos"]
+        self.assertEqual(len(photos),2)
+        for photo in photos:
+            self.assertTrue(send("/guest-api/preview/"+photo,view).startswith(b"\xff\xd8"))
         send("/api/login",upload,json.dumps(dict(user="owner",password=PASSWORD)).encode(),403)
         send("/admin/remote-access",view,status=403)
         self.change("stop")
+        send(poll,upload,status=403,extra=transfer)
         send("/guest-api/info",view,status=403)
     def test_connector(self):
         self.assertFalse(self.api('status')['remote']['available'])

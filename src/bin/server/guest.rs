@@ -1,6 +1,6 @@
 //! Guest capabilities never create a user session or a media ticket. The two
 //! links are independent and only the album manager can issue or rotate them.
-use super::{Host, Stage, service::Service};
+use super::{Host, Stage, images, service::Service};
 use crate::{file_api, web_asset};
 use axum::{
     Json, Router,
@@ -23,18 +23,20 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    io::{Read, Write},
+    io::{Read, Seek},
     os::unix::fs::OpenOptionsExt,
     time::Duration,
 };
 use tokio::sync::Semaphore;
 
-#[path = "guest_images.rs"]
-mod images;
+#[path = "guest_chunks.rs"]
+mod chunks;
+#[path = "guest_contributors.rs"]
+mod contributors;
 
-const LIMIT: i64 = 500;
-const FILE_LIMIT: usize = 32 * 1024 * 1024;
-const BYTE_LIMIT: i64 = 5 * 1024 * 1024 * 1024;
+// Backward-compatible single POST for previously opened guest pages.
+// The current client sends arbitrary-length files in 8 MiB parts.
+const LEGACY_REQUEST: usize = 100_000_000;
 const LIFETIME: i64 = 30 * 86400;
 const STORE: &str = "guest-albums.sqlite";
 static UPLOADS: Semaphore = Semaphore::const_new(2);
@@ -73,6 +75,8 @@ pub(super) fn router() -> Router<Host> {
         )
         .route("/guest-api/info", post(info))
         .route("/guest-api/upload", post(upload))
+        .route("/guest-api/chunk", post(chunks::chunk))
+        .route("/guest-api/upload-status", post(chunks::status))
         .route("/guest-api/preview/{id}", post(preview))
 }
 
@@ -109,6 +113,7 @@ fn registry(s: &Service, initialize: bool) -> anyhow::Result<Connection> {
             expires INTEGER NOT NULL, count INTEGER NOT NULL, bytes INTEGER NOT NULL,
             snapshot TEXT NOT NULL, PRIMARY KEY(owner,album,kind))",
         )?;
+        contributors::init(&db)?;
         db.execute("DELETE FROM links WHERE expires<=?", [now()])?;
     }
     Ok(db)
@@ -137,9 +142,6 @@ fn snapshot(c: &Catalog, a: &Actor, album: &str) -> anyhow::Result<Vec<String>> 
         for p in page["items"].as_array().unwrap() {
             if p["kind"] == "photo" && p["trashed"] != true {
                 ids.push(p["id"].as_str().unwrap().to_owned());
-                if ids.len() > LIMIT as usize {
-                    return Ok(ids);
-                }
             }
         }
         let Some(next) = page["next"].as_str() else {
@@ -191,12 +193,10 @@ pub(super) fn manage(
         c.prepare_spaces().map_err(|_| unavailable())?;
         let ids = if kind == "view" {
             let ids = snapshot(&c, a, album).map_err(|_| unavailable())?;
-            if ids.is_empty() || ids.len() > LIMIT as usize {
-                return Err((
-                    BUSY,
-                    "Choose an album with 1 to 500 photos to share a gallery.",
-                )
-                    .into_response());
+            if ids.is_empty() {
+                return Err(
+                    (BUSY, "Add a photo to the album before sharing a gallery.").into_response()
+                );
             }
             ids
         } else {
@@ -258,6 +258,9 @@ pub(super) fn manage(
             let (kind, data) = row.map_err(|_| unavailable())?;
             item[kind] = data;
         }
+        item["contributors"] =
+            contributors::summary(&db, &a.user, space["id"].as_str().ok_or_else(unavailable)?)
+                .map_err(|_| unavailable())?;
         result.push(item);
     }
     Ok(Json(json!({"public":!hostname.is_empty(),"albums":result})).into_response())
@@ -270,8 +273,6 @@ struct Link {
     kind: String,
     hostname: String,
     expires: i64,
-    count: i64,
-    bytes: i64,
     snapshot: Vec<String>,
 }
 type Key = [u8; 32];
@@ -292,11 +293,11 @@ fn lookup(host: &Host, s: &Service, key: &Key, kind: &str) -> Result<Link, Statu
     let db = registry(s, false).map_err(|_| DENIED)?;
     let mut link = db
         .query_row(
-            "SELECT owner,album,kind,hostname,expires,count,bytes,snapshot
+            "SELECT owner,album,kind,hostname,expires,snapshot
          FROM links WHERE digest=? AND expires>?",
             params![key.as_slice(), now()],
             |r| {
-                let saved: String = r.get(7)?;
+                let saved: String = r.get(5)?;
                 Ok(Link {
                     actor: Actor {
                         user: r.get(0)?,
@@ -306,8 +307,6 @@ fn lookup(host: &Host, s: &Service, key: &Key, kind: &str) -> Result<Link, Statu
                     kind: r.get(2)?,
                     hostname: r.get(3)?,
                     expires: r.get(4)?,
-                    count: r.get(5)?,
-                    bytes: r.get(6)?,
                     title: String::new(),
                     snapshot: serde_json::from_str(&saved)
                         .map_err(|_| rusqlite::Error::InvalidQuery)?,
@@ -367,12 +366,35 @@ impl Link {
             .map_err(|_| BUSY)?;
         rows.collect::<rusqlite::Result<_>>().map_err(|_| BUSY)
     }
-    fn room(&self, n: i64) -> Result<(), Status> {
-        if self.count >= LIMIT || self.bytes.saturating_add(n) > BYTE_LIMIT {
-            return Err(Status::INSUFFICIENT_STORAGE);
-        }
-        Ok(())
+}
+
+// A contributor is a per-tab, per-link hint for the organizer, never identity
+// or authority. Derive a short display label without storing the client ID.
+fn contributor(headers: &HeaderMap, key: &Key) -> Result<Option<String>, Status> {
+    let Some(id) = headers.get("x-sketos-contributor") else {
+        return Ok(None);
+    };
+    let id = id.as_bytes();
+    if id.len() != 32 || !id.iter().all(u8::is_ascii_hexdigit) {
+        return Err(Status::BAD_REQUEST);
     }
+    let digest = Sha256::new().chain_update(key).chain_update(id).finalize();
+    Ok(Some(format!(
+        "Guest {:02X}{:02X}{:02X}{:02X}",
+        digest[0], digest[1], digest[2], digest[3]
+    )))
+}
+
+// Protect the server and its database as untrusted guests consume storage.
+// Check real available space on each volume, independent of file or link size.
+#[allow(clippy::unnecessary_cast)]
+fn space_for(file: &std::fs::File, bytes: u64) -> Result<(), Status> {
+    let stats = rustix::fs::fstatvfs(file).map_err(|_| BUSY)?;
+    let free = (stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64);
+    if free < bytes.saturating_add(1 << 30) {
+        return Err(Status::INSUFFICIENT_STORAGE);
+    }
+    Ok(())
 }
 
 async fn info(State(host): State<Host>, headers: HeaderMap) -> Result<Json<Value>, Status> {
@@ -388,14 +410,14 @@ async fn info(State(host): State<Host>, headers: HeaderMap) -> Result<Json<Value
                 }
             }
         }
-        let remaining = if link.kind == "upload" && link.bytes < BYTE_LIMIT {
-            LIMIT.saturating_sub(link.count)
+        let label = if link.kind == "upload" {
+            contributor(&headers, &key)?
         } else {
-            0
+            None
         };
         Ok(Json(
             json!({"title":link.title,"kind":link.kind,"expires":link.expires,
-            "remaining":remaining,"photos":ids}),
+            "remaining":u32::MAX,"contributor":label,"photos":ids}),
         ))
     })
     .await
@@ -442,9 +464,17 @@ async fn preview(
             Some(&format!("photos-preview-guest-{}", uuid::Uuid::new_v4())),
         )
         .map_err(|_| BUSY)?;
-        let (file, _, _) = catalog
-            .preview(&actor, &id, false)
-            .map_err(|_| Status::NOT_FOUND)?;
+        let (original, blob, _, _, root) =
+            catalog.media(&actor, &id).map_err(|_| Status::NOT_FOUND)?;
+        let (file, _, _) = images::preview(&catalog, original, &blob, &root, false, false)
+            .map_err(|error| {
+                hearth::diagnostics::write(
+                    "media",
+                    "WARN",
+                    format_args!("Guest gallery preview failed · {}", images::cause(&error)),
+                );
+                Status::NOT_FOUND
+            })?;
         let mut bytes = Vec::new();
         file.take(8 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)
@@ -467,26 +497,123 @@ async fn preview(
     .map_err(|_| BUSY)?
 }
 
+#[derive(Clone)]
+struct UploadError(Status, &'static str, String);
+
+impl From<Status> for UploadError {
+    fn from(status: Status) -> Self {
+        let stage = match status {
+            Status::PAYLOAD_TOO_LARGE => "size",
+            Status::UNSUPPORTED_MEDIA_TYPE => "format",
+            Status::INSUFFICIENT_STORAGE => "capacity",
+            BUSY | Status::TOO_MANY_REQUESTS => "busy",
+            _ => "receive",
+        };
+        Self(
+            status,
+            stage,
+            status.canonical_reason().unwrap_or("request failed").into(),
+        )
+    }
+}
+
+impl IntoResponse for UploadError {
+    fn into_response(self) -> Response {
+        // Do not let invalid tokens generate log entries. Only a random
+        // reference and a fixed stage code leave the server.
+        if self.0 == DENIED {
+            return self.0.into_response();
+        }
+        let reference = format!("{:08X}", uuid::Uuid::new_v4().as_fields().0);
+        hearth::diagnostics::write(
+            "media",
+            "WARN",
+            format_args!(
+                "Guest upload {reference} failed at {} (HTTP {}) · {}",
+                self.1,
+                self.0.as_u16(),
+                self.2
+            ),
+        );
+        (
+            self.0,
+            [
+                ("x-sketos-reason", self.1),
+                ("x-sketos-reference", &reference),
+            ],
+        )
+            .into_response()
+    }
+}
+
+struct Upload {
+    file: std::fs::File,
+    extension: &'static str,
+    size: usize,
+    hash: String,
+    label: Option<String>,
+}
+
+// Spool to a private, unlinked file. Only a small buffer is held per upload,
+// even on a slow connection with no Content-Length.
+async fn receive(body: Body) -> Result<Upload, Status> {
+    use futures_util::StreamExt;
+    use tokio::io::{AsyncWriteExt, BufWriter};
+    let tmp = tempfile::tempfile().map_err(|_| BUSY)?;
+    space_for(&tmp, LEGACY_REQUEST as u64)?;
+    let mut out = BufWriter::with_capacity(256 * 1024, tokio::fs::File::from_std(tmp));
+    let mut stream = body.into_data_stream();
+    let mut size = 0usize;
+    let mut hash = Sha256::new();
+    let mut head = Vec::with_capacity(12);
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| Status::BAD_REQUEST)?;
+        if head.len() < 12 {
+            head.extend_from_slice(&chunk[..chunk.len().min(12 - head.len())]);
+        }
+        size = size.saturating_add(chunk.len());
+        if size > LEGACY_REQUEST {
+            return Err(Status::PAYLOAD_TOO_LARGE);
+        }
+        hash.update(&chunk);
+        out.write_all(&chunk)
+            .await
+            .map_err(|_| Status::INSUFFICIENT_STORAGE)?;
+    }
+    let extension = images::extension(&head).ok_or(Status::UNSUPPORTED_MEDIA_TYPE)?;
+    out.flush()
+        .await
+        .map_err(|_| Status::INSUFFICIENT_STORAGE)?;
+    let file = out.into_inner().into_std().await;
+    Ok(Upload {
+        file,
+        extension,
+        size,
+        hash: format!("{:x}", hash.finalize()),
+        label: None,
+    })
+}
+
 async fn upload(
     State(host): State<Host>,
     headers: HeaderMap,
     body: Body,
-) -> Result<Json<Value>, Status> {
+) -> Result<Json<Value>, UploadError> {
     let key = key(&headers)?;
     let length = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok()?.parse::<i64>().ok())
         .unwrap_or(1);
-    if length > FILE_LIMIT as i64 {
-        return Err(Status::PAYLOAD_TOO_LARGE);
-    }
     let check = host.clone();
     tokio::task::spawn_blocking(move || {
-        let (s, link) = checked(&check, &key, "upload")?;
+        let (s, _) = checked(&check, &key, "upload")?;
+        if length > LEGACY_REQUEST as i64 {
+            return Err(Status::PAYLOAD_TOO_LARGE);
+        }
         if s.photo_scan["active"] == true {
             return Err(BUSY);
         }
-        link.room(length)
+        Ok(())
     })
     .await
     .map_err(|_| BUSY)??;
@@ -496,32 +623,36 @@ async fn upload(
         .map_err(|_| BUSY)?;
     // Also enforce the byte limit for chunked requests. Never trust an incoming
     // path, filename, extension, media type, user, or destination album.
-    let bytes = tokio::time::timeout(
-        Duration::from_secs(120),
-        axum::body::to_bytes(body, FILE_LIMIT),
-    )
-    .await
-    .map_err(|_| Status::REQUEST_TIMEOUT)?
-    .map_err(|_| Status::PAYLOAD_TOO_LARGE)?;
+    let received = tokio::time::timeout(Duration::from_secs(180), receive(body))
+        .await
+        .map_err(|_| Status::REQUEST_TIMEOUT)??;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        import_photo(host, key, bytes)
+        import_photo(host, key, received)
     })
     .await
     .map_err(|_| BUSY)?
 }
 
-fn import_photo(host: Host, key: Key, bytes: axum::body::Bytes) -> Result<Json<Value>, Status> {
+fn import_photo(host: Host, key: Key, received: Upload) -> Result<Json<Value>, UploadError> {
     let _lease = file_api::lease(
         &host,
         Some(&format!("photo:guest-{}", uuid::Uuid::new_v4())),
     )
     .map_err(|_| BUSY)?;
-    let size = bytes.len() as i64;
-    let extension = images::extension(&bytes).ok_or(Status::UNSUPPORTED_MEDIA_TYPE)?;
+    let Upload {
+        file: mut incoming,
+        extension,
+        size,
+        hash,
+        label,
+    } = received;
+    let size = size as i64;
     let (catalog, files, epoch, policy) = {
         let (s, link) = checked(&host, &key, "upload")?;
-        link.room(size)?;
+        if s.photo_scan["active"] == true {
+            return Err(BUSY.into());
+        }
         let c = link
             .catalog(&s)?
             .upload_to(&link.album)
@@ -534,27 +665,53 @@ fn import_photo(host: Host, key: Key, bytes: axum::body::Bytes) -> Result<Json<V
         )
     };
     let batch = uuid::Uuid::new_v4().simple().to_string();
-    let name = format!("Guest-{batch}.{extension}");
-    let (_, volume) = files.root("originals").map_err(|_| BUSY)?;
-    let (root, tmp, mut file) = catalog.stage_photo(&name).map_err(|_| BUSY)?;
+    let prefix = label.as_deref().unwrap_or("Guest").replace(' ', "-");
+    let name = format!("{prefix}-{batch}.{extension}");
+    let failure = |stage, detail: &str| {
+        UploadError(
+            Status::UNPROCESSABLE_ENTITY,
+            stage,
+            format!("{extension}, {size} bytes · {detail}"),
+        )
+    };
+    let (_, volume) = files
+        .root("originals")
+        .map_err(|_| failure("import", "originals unavailable"))?;
+    space_for(&volume, size as u64)?;
+    images::validate(
+        &incoming,
+        extension,
+        &catalog,
+        &volume,
+        hash.clone(),
+        size as u64,
+    )
+    .map_err(|(stage, detail)| failure(stage, detail))?;
+    incoming
+        .rewind()
+        .map_err(|_| failure("import", "temporary file unavailable"))?;
+    let (root, tmp, mut file) = catalog
+        .stage_photo(&name)
+        .map_err(|_| failure("import", "could not stage original"))?;
     let stage = Stage(root, tmp);
-    file.write_all(&bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(|_| Status::INSUFFICIENT_STORAGE)?;
-    let hash = format!("{:x}", Sha256::digest(&bytes));
-    drop(bytes);
-    images::validate(file, extension, &catalog, &volume, hash, size as u64)
-        .map_err(|_| Status::UNPROCESSABLE_ENTITY)?;
+    if std::io::copy(&mut incoming, &mut file)
+        .and_then(|n| file.sync_all().map(|_| n))
+        .ok()
+        != Some(size as u64)
+    {
+        return Err(failure("import", "could not write or sync original"));
+    }
+    drop(file);
+    drop(incoming);
 
-    // Serialize with native scans and uploads. Charge before publication,
-    // so a crash cannot reset the limit or permit overlapping reservations.
+    // Serialize with native scans and uploads.
     let started = std::time::Instant::now();
     let _publish = loop {
         if let Ok(lease) = file_api::lease(&host, Some("shared-import")) {
             break lease;
         }
         if started.elapsed() >= Duration::from_secs(10) {
-            return Err(BUSY);
+            return Err(BUSY.into());
         }
         std::thread::sleep(Duration::from_millis(100));
     };
@@ -567,38 +724,47 @@ fn import_photo(host: Host, key: Key, bytes: axum::body::Bytes) -> Result<Json<V
         );
         Ok(s)
     };
-    {
-        let s = authorize().map_err(|_| DENIED)?;
-        let db = registry(&s, false).map_err(|_| BUSY)?;
-        let reserved = db
-            .execute(
-                "UPDATE links SET count=count+1,bytes=bytes+?1
-             WHERE digest=?2 AND count<?3 AND bytes+?1<=?4",
-                params![size, key.as_slice(), LIMIT, BYTE_LIMIT],
-            )
-            .map_err(|_| BUSY)?;
-        if reserved != 1 {
-            return Err(Status::INSUFFICIENT_STORAGE);
-        }
-    }
+    drop(authorize().map_err(|_| DENIED)?);
     let result = catalog.scan_photos("", Some((&stage.1, &name, &batch)), authorize);
     if result
         .as_ref()
         .is_ok_and(|v| v["added"] == 1 || v["duplicates"] == 1)
     {
+        // Statistics never gate publication. An optional attribution write
+        // failing after import must not prompt the guest to send it again.
+        let record = || -> anyhow::Result<()> {
+            let s = host
+                .service
+                .lock()
+                .map_err(|_| anyhow::anyhow!("service unavailable"))?;
+            let mut db = registry(&s, false)?;
+            contributors::init(&db)?;
+            let tx = db.transaction()?;
+            tx.execute(
+                "UPDATE links SET count=count+1,bytes=bytes+?1 WHERE digest=?2",
+                params![size, key.as_slice()],
+            )?;
+            if let Some(label) = label.as_deref() {
+                contributors::record(&tx, &key, label, &hash)?;
+            }
+            tx.commit()?;
+            Ok(())
+        };
+        if record().is_err() {
+            hearth::diagnostics::write(
+                "media",
+                "WARN",
+                format_args!("Guest photo saved but contributor statistics were unavailable"),
+            );
+        }
         return Ok(Json(json!({"ok":true})));
     }
-    let (s, _) = checked(&host, &key, "upload")?;
-    registry(&s, false)
-        .map_err(|_| BUSY)?
-        .execute(
-            "UPDATE links SET count=count-1,bytes=bytes-? WHERE digest=?",
-            params![size, key.as_slice()],
-        )
-        .map_err(|_| BUSY)?;
-    Err(if result.is_err() {
-        BUSY
-    } else {
-        Status::UNPROCESSABLE_ENTITY
-    })
+    drop(checked(&host, &key, "upload")?);
+    let detail = match result {
+        Err(e) => images::cause(&e),
+        Ok(v) if v["previously_deleted"] == 1 => "skipped a previously deleted item",
+        Ok(v) if v["failed"] == 1 => "catalog scan failed",
+        _ => "catalog did not add the photo",
+    };
+    Err(failure("import", detail))
 }
