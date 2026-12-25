@@ -1020,7 +1020,7 @@ fn private_appearance_is_per_account_and_survives_restart() -> Result<()> {
     s.api(&admin, "add-user", MEMBER, 200)?;
     let a = sign(&s, "login", MEMBER)?;
     let b = sign(&s, "login", MEMBER)?;
-    let defaults = json!({"accent":"green","density":"normal"});
+    let defaults = json!({"accent":"cobalt","density":"normal"});
     let choice = json!({"accent":"purple","density":"comfy"});
     let save = json!({"appearance":choice});
     assert_eq!(s.json(&a, "status")?["appearance"], defaults);
@@ -1037,6 +1037,11 @@ fn private_appearance_is_per_account_and_survives_restart() -> Result<()> {
         r#"{"appearance":{"accent":"unknown","density":"comfy"}}"#,
         400,
     )?;
+    let green = json!({"accent":"green","density":"normal"});
+    s.op(&a, "appearance", json!({"appearance":green}))?;
+    assert_eq!(s.json(&b, "status")?["appearance"], green);
+    s.op(&a, "appearance", json!({"appearance":defaults}))?;
+    assert_eq!(s.json(&b, "status")?["appearance"], defaults);
     s.op(&a, "appearance", save)?;
     assert_eq!(s.json(&b, "status")?["appearance"], choice);
     assert_eq!(s.json(&admin, "status")?["appearance"], defaults);
@@ -1048,7 +1053,7 @@ fn private_appearance_is_per_account_and_survives_restart() -> Result<()> {
     std::fs::write(&prefs, r#"{"accent":"new","density":"tight"}"#)?;
     assert_eq!(
         s.json(&a, "status")?["appearance"],
-        json!({"accent":"green","density":"tight"})
+        json!({"accent":"cobalt","density":"tight"})
     );
     std::fs::write(&prefs, r#"{"accent":"purple"}"#)?;
     assert_eq!(
