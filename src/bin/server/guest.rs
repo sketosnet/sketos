@@ -1,6 +1,6 @@
 //! Guest capabilities never create a user session or a media ticket. The two
 //! links are independent and only the album manager can issue or rotate them.
-use super::{Host, Stage, service::Service};
+use super::{Host, Stage, images, service::Service};
 use crate::{file_api, web_asset};
 use axum::{
     Json, Router,
@@ -23,17 +23,15 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    io::{Read, Write},
+    io::{Read, Seek},
     os::unix::fs::OpenOptionsExt,
     time::Duration,
 };
 use tokio::sync::Semaphore;
 
-#[path = "guest_images.rs"]
-mod images;
-
 const LIMIT: i64 = 500;
 const FILE_LIMIT: usize = 32 * 1024 * 1024;
+const DNG_LIMIT: usize = 95 * 1024 * 1024;
 const BYTE_LIMIT: i64 = 5 * 1024 * 1024 * 1024;
 const LIFETIME: i64 = 30 * 86400;
 const STORE: &str = "guest-albums.sqlite";
@@ -442,9 +440,17 @@ async fn preview(
             Some(&format!("photos-preview-guest-{}", uuid::Uuid::new_v4())),
         )
         .map_err(|_| BUSY)?;
-        let (file, _, _) = catalog
-            .preview(&actor, &id, false)
-            .map_err(|_| Status::NOT_FOUND)?;
+        let (original, blob, _, _, root) =
+            catalog.media(&actor, &id).map_err(|_| Status::NOT_FOUND)?;
+        let (file, _, _) = images::preview(&catalog, original, &blob, &root, false, false)
+            .map_err(|error| {
+                hearth::diagnostics::write(
+                    "media",
+                    "WARN",
+                    format_args!("Guest gallery preview failed · {}", images::cause(&error)),
+                );
+                Status::NOT_FOUND
+            })?;
         let mut bytes = Vec::new();
         file.take(8 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)
@@ -467,22 +473,116 @@ async fn preview(
     .map_err(|_| BUSY)?
 }
 
+struct UploadError(Status, &'static str, String);
+
+impl From<Status> for UploadError {
+    fn from(status: Status) -> Self {
+        let stage = match status {
+            Status::PAYLOAD_TOO_LARGE => "size",
+            Status::UNSUPPORTED_MEDIA_TYPE => "format",
+            Status::INSUFFICIENT_STORAGE => "capacity",
+            BUSY | Status::TOO_MANY_REQUESTS => "busy",
+            _ => "receive",
+        };
+        Self(
+            status,
+            stage,
+            status.canonical_reason().unwrap_or("request failed").into(),
+        )
+    }
+}
+
+impl IntoResponse for UploadError {
+    fn into_response(self) -> Response {
+        // Do not let invalid tokens generate log entries. Only a random
+        // reference and a fixed stage code leave the server.
+        if self.0 == DENIED {
+            return self.0.into_response();
+        }
+        let reference = format!("{:08X}", uuid::Uuid::new_v4().as_fields().0);
+        hearth::diagnostics::write(
+            "media",
+            "WARN",
+            format_args!(
+                "Guest upload {reference} failed at {} (HTTP {}) · {}",
+                self.1,
+                self.0.as_u16(),
+                self.2
+            ),
+        );
+        (
+            self.0,
+            [
+                ("x-sketos-reason", self.1),
+                ("x-sketos-reference", &reference),
+            ],
+        )
+            .into_response()
+    }
+}
+
+struct Upload {
+    file: std::fs::File,
+    extension: &'static str,
+    size: usize,
+    hash: String,
+}
+
+// Spool to a private, unlinked file. Only a small buffer is held per upload,
+// even on a slow connection with no Content-Length. The larger allowance
+// requires a TIFF header here and a verified DNG before admission.
+async fn receive(body: Body) -> Result<Upload, Status> {
+    use futures_util::StreamExt;
+    use tokio::io::{AsyncWriteExt, BufWriter};
+    let tmp = tempfile::tempfile().map_err(|_| BUSY)?;
+    let mut out = BufWriter::with_capacity(256 * 1024, tokio::fs::File::from_std(tmp));
+    let mut stream = body.into_data_stream();
+    let mut size = 0usize;
+    let mut hash = Sha256::new();
+    let mut head = Vec::with_capacity(12);
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| Status::BAD_REQUEST)?;
+        if head.len() < 12 {
+            head.extend_from_slice(&chunk[..chunk.len().min(12 - head.len())]);
+        }
+        size = size.saturating_add(chunk.len());
+        if size > DNG_LIMIT || (size > FILE_LIMIT && images::extension(&head) != Some("dng")) {
+            return Err(Status::PAYLOAD_TOO_LARGE);
+        }
+        hash.update(&chunk);
+        out.write_all(&chunk)
+            .await
+            .map_err(|_| Status::INSUFFICIENT_STORAGE)?;
+    }
+    let extension = images::extension(&head).ok_or(Status::UNSUPPORTED_MEDIA_TYPE)?;
+    out.flush()
+        .await
+        .map_err(|_| Status::INSUFFICIENT_STORAGE)?;
+    let file = out.into_inner().into_std().await;
+    Ok(Upload {
+        file,
+        extension,
+        size,
+        hash: format!("{:x}", hash.finalize()),
+    })
+}
+
 async fn upload(
     State(host): State<Host>,
     headers: HeaderMap,
     body: Body,
-) -> Result<Json<Value>, Status> {
+) -> Result<Json<Value>, UploadError> {
     let key = key(&headers)?;
     let length = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok()?.parse::<i64>().ok())
         .unwrap_or(1);
-    if length > FILE_LIMIT as i64 {
-        return Err(Status::PAYLOAD_TOO_LARGE);
-    }
     let check = host.clone();
     tokio::task::spawn_blocking(move || {
         let (s, link) = checked(&check, &key, "upload")?;
+        if length > DNG_LIMIT as i64 {
+            return Err(Status::PAYLOAD_TOO_LARGE);
+        }
         if s.photo_scan["active"] == true {
             return Err(BUSY);
         }
@@ -496,29 +596,30 @@ async fn upload(
         .map_err(|_| BUSY)?;
     // Also enforce the byte limit for chunked requests. Never trust an incoming
     // path, filename, extension, media type, user, or destination album.
-    let bytes = tokio::time::timeout(
-        Duration::from_secs(120),
-        axum::body::to_bytes(body, FILE_LIMIT),
-    )
-    .await
-    .map_err(|_| Status::REQUEST_TIMEOUT)?
-    .map_err(|_| Status::PAYLOAD_TOO_LARGE)?;
+    let received = tokio::time::timeout(Duration::from_secs(180), receive(body))
+        .await
+        .map_err(|_| Status::REQUEST_TIMEOUT)??;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        import_photo(host, key, bytes)
+        import_photo(host, key, received)
     })
     .await
     .map_err(|_| BUSY)?
 }
 
-fn import_photo(host: Host, key: Key, bytes: axum::body::Bytes) -> Result<Json<Value>, Status> {
+fn import_photo(host: Host, key: Key, received: Upload) -> Result<Json<Value>, UploadError> {
     let _lease = file_api::lease(
         &host,
         Some(&format!("photo:guest-{}", uuid::Uuid::new_v4())),
     )
     .map_err(|_| BUSY)?;
-    let size = bytes.len() as i64;
-    let extension = images::extension(&bytes).ok_or(Status::UNSUPPORTED_MEDIA_TYPE)?;
+    let Upload {
+        file: mut incoming,
+        extension,
+        size,
+        hash,
+    } = received;
+    let size = size as i64;
     let (catalog, files, epoch, policy) = {
         let (s, link) = checked(&host, &key, "upload")?;
         link.room(size)?;
@@ -535,16 +636,34 @@ fn import_photo(host: Host, key: Key, bytes: axum::body::Bytes) -> Result<Json<V
     };
     let batch = uuid::Uuid::new_v4().simple().to_string();
     let name = format!("Guest-{batch}.{extension}");
-    let (_, volume) = files.root("originals").map_err(|_| BUSY)?;
-    let (root, tmp, mut file) = catalog.stage_photo(&name).map_err(|_| BUSY)?;
+    let failure = |stage, detail: &str| {
+        UploadError(
+            Status::UNPROCESSABLE_ENTITY,
+            stage,
+            format!("{extension}, {size} bytes · {detail}"),
+        )
+    };
+    let (_, volume) = files
+        .root("originals")
+        .map_err(|_| failure("import", "originals unavailable"))?;
+    images::validate(&incoming, extension, &catalog, &volume, hash, size as u64)
+        .map_err(|(stage, detail)| failure(stage, detail))?;
+    incoming
+        .rewind()
+        .map_err(|_| failure("import", "temporary file unavailable"))?;
+    let (root, tmp, mut file) = catalog
+        .stage_photo(&name)
+        .map_err(|_| failure("import", "could not stage original"))?;
     let stage = Stage(root, tmp);
-    file.write_all(&bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(|_| Status::INSUFFICIENT_STORAGE)?;
-    let hash = format!("{:x}", Sha256::digest(&bytes));
-    drop(bytes);
-    images::validate(file, extension, &catalog, &volume, hash, size as u64)
-        .map_err(|_| Status::UNPROCESSABLE_ENTITY)?;
+    if std::io::copy(&mut incoming, &mut file)
+        .and_then(|n| file.sync_all().map(|_| n))
+        .ok()
+        != Some(size as u64)
+    {
+        return Err(failure("import", "could not write or sync original"));
+    }
+    drop(file);
+    drop(incoming);
 
     // Serialize with native scans and uploads. Charge before publication,
     // so a crash cannot reset the limit or permit overlapping reservations.
@@ -554,7 +673,7 @@ fn import_photo(host: Host, key: Key, bytes: axum::body::Bytes) -> Result<Json<V
             break lease;
         }
         if started.elapsed() >= Duration::from_secs(10) {
-            return Err(BUSY);
+            return Err(BUSY.into());
         }
         std::thread::sleep(Duration::from_millis(100));
     };
@@ -578,7 +697,7 @@ fn import_photo(host: Host, key: Key, bytes: axum::body::Bytes) -> Result<Json<V
             )
             .map_err(|_| BUSY)?;
         if reserved != 1 {
-            return Err(Status::INSUFFICIENT_STORAGE);
+            return Err(Status::INSUFFICIENT_STORAGE.into());
         }
     }
     let result = catalog.scan_photos("", Some((&stage.1, &name, &batch)), authorize);
@@ -596,9 +715,11 @@ fn import_photo(host: Host, key: Key, bytes: axum::body::Bytes) -> Result<Json<V
             params![size, key.as_slice()],
         )
         .map_err(|_| BUSY)?;
-    Err(if result.is_err() {
-        BUSY
-    } else {
-        Status::UNPROCESSABLE_ENTITY
-    })
+    let detail = match result {
+        Err(e) => images::cause(&e),
+        Ok(v) if v["previously_deleted"] == 1 => "skipped a previously deleted item",
+        Ok(v) if v["failed"] == 1 => "catalog scan failed",
+        _ => "catalog did not add the photo",
+    };
+    Err(failure("import", detail))
 }

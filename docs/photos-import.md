@@ -9,6 +9,15 @@ Use Select Photos with clicks, Shift-click ranges or dragging, then Add to Space
 Adding a Space keeps the original in place. Removing a tag leaves other
 Spaces intact. Photos from server scans remain in Everyone.
 
+## Finding albums
+
+Open **Photos → ☰ → Albums**. This list includes your private albums and
+albums shared with you. Search by name or choose an album to open it.
+**New album** creates a private album with no guest links. To add pictures
+from your library, select them, choose **Add to Space**, then choose the album.
+You can use the guest links button beside an album you manage to collect or
+share pictures. Guest links are available for Photos-only Spaces.
+
 ## Collecting photos without accounts
 
 1. In **Photos → ☰ → Guest links**, choose a Photos-only Space you manage or
@@ -18,8 +27,11 @@ Spaces intact. Photos from server scans remain in Everyone.
    does not let them browse the album, download files or manage other links.
 3. Guests open the link in a browser, choose pictures and tap **Send**. Keep
    the page open until each picture shows **Sent**. Retry any failed pictures.
-   The server accepts JPEG, PNG and HEIC/HEIF still images up to 32 MiB and
-   64 megapixels each, with a maximum of 16,384 pixels on either edge.
+   JPEG, PNG and HEIC/HEIF files can be up to 32 MiB each. DNG files can be
+   up to 95 MiB each. Choose the original DNG in Files. Sketos uses the camera's
+   embedded JPEG or a decodable raw image for previews. If neither works, export
+   a JPEG copy and send it instead. Images are limited to 64 megapixels and
+   16,384 pixels on either edge.
    Each upload link accepts up to 500 files or 5 GiB, whichever comes first.
 4. **Review album** in Photos. Remove any pictures you want to keep out of the
    gallery. Return to **Guest links** and choose **Create view link** to share
@@ -31,6 +43,11 @@ members can see embedded locations and camera details. If a photo picker strips
 them, choose the original file from Files. Sketos does not request the phone’s
 current location. The separate guest gallery strips embedded metadata and
 provides JPEG previews only. People can still save or forward previews.
+
+If an upload fails with a reference code, the organizer can match that code
+under **Admin → Logs → Media jobs**. The upload diagnostic includes the stage
+and a short cause. It omits guest links, file names, camera details and
+locations. A request that never reaches Sketos will have no reference code.
 
 Start the [public tunnel](cloudflare.md) before creating links for people
 outside your network. The Homebrew preview supports local access only.

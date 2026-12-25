@@ -29,12 +29,14 @@
           <p>Choose original files to keep camera and location details. Some photo pickers and messaging apps remove this information. To keep your location private, remove it before choosing your photos. Sketos won’t ask for your current location.</p>
         </details>
       </div>
-      <input id="files" type="file" multiple accept="image/jpeg,image/png,image/heic,image/heif,.jpg,.jpeg,.png,.heic,.heif" hidden>
+      <input id="files" type="file" multiple accept="image/jpeg,image/png,image/heic,image/heif,image/x-adobe-dng,image/dng,image/x-dng,.jpg,.jpeg,.png,.heic,.heif,.dng" hidden>
       <div id="actions">
         <button id="choose" class="primary" aria-describedby="formats">Choose photos</button>
         <button id="send" class="primary" hidden>Send photos</button>
       </div>
-      <p id="formats">JPEG, PNG, HEIC or HEIF · Up to 32 MiB each</p>
+      <p id="formats">JPEG, PNG, HEIC or HEIF up to 32 MiB each<br>
+        DNG up to 95 MiB each<br>
+        For an original DNG, choose the .dng file from Files.</p>
       <progress id="progress" aria-label="Uploads completed" hidden></progress>
       <p id="status" role="status"></p>
       <ul id="queue" aria-label="Selected photos"></ul>

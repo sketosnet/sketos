@@ -36,8 +36,25 @@
     });
     if (response.status === 401 || response.status === 403 ||
         (response.status === 404 && !path.startsWith("preview/"))) unavailable();
+    if (path === "upload" && !response.ok) throw response;
     if (!response.ok) throw response.status;
     return response;
+  }
+
+  function uploadError(error) {
+    if (error instanceof Response) {
+      switch (error.headers.get("x-sketos-reason")) {
+        case "metadata": return "Couldn’t read the photo’s details. Choose the original in Files or send a JPEG copy.";
+        case "dimensions": return "Unsupported image dimensions. Try sending a smaller JPEG copy.";
+        case "preview": return "Couldn’t create a preview. Export this photo as a JPEG and send that copy.";
+        case "import": return "Couldn’t save this photo. Retry, then ask the organizer for help if it still fails.";
+      }
+      error = error.status;
+    }
+    return ({
+      413: "Too large to send", 415: "Unsupported format", 422: "Couldn’t read this photo",
+      409: "Album busy", 429: "Too many uploads", 507: "Album full"
+    })[error] || "Couldn’t confirm upload";
   }
 
   function uploads(remaining) {
@@ -69,9 +86,11 @@
         const row = document.createElement("li"), label = document.createElement("span");
         row.append(file.name, label);
         el("queue").append(row);
-        if (file.size > 32 * 1024 * 1024 || !file.size) {
+        const dng = /\.dng$/i.test(file.name) || /^image\/(x-adobe-|x-)?dng$/i.test(file.type);
+        const limit = dng ? 95 : 32;
+        if (file.size > limit * 1024 * 1024 || !file.size) {
           row.className = "error";
-          label.textContent = file.size ? "Too large to send" : "Empty file";
+          label.textContent = file.size ? "Too large to send. Limit is " + limit + " MiB." : "Empty file";
         } else {
           label.textContent = "Ready";
           pending.push({file, row, label});
@@ -108,12 +127,10 @@
         } catch (error) {
           if (!key) return;
           row.className = "error";
-          label.textContent = ({
-            413: "Too large to send", 415: "Unsupported format", 422: "Couldn’t read this photo",
-            409: "Album busy", 429: "Too many uploads", 507: "Album full"
-          })[error] || "Couldn’t confirm upload";
+          const ref = error instanceof Response && error.headers.get("x-sketos-reference");
+          label.textContent = uploadError(error) + (ref && /^[0-9A-F]{8}$/.test(ref) ? " Ref " + ref : "");
           failed.push(item);
-          if (error === 507) {
+          if ((error instanceof Response ? error.status : error) === 507) {
             remaining = 0;
             for (const rest of pending.slice(progress.value + 1)) rest.label.textContent = "Not sent";
             progress.hidden = true;

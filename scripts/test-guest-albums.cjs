@@ -1,7 +1,7 @@
 // Run with Playwright Core and TEST_BROWSER against an isolated household.
 // node scripts/test-guest-albums.cjs target/debug/hearth-server
 const assert = require("node:assert/strict");
-const { spawn } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
 const { once } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -19,8 +19,8 @@ const { chromium } = require("playwright-core");
   try {
     await once(server.stdout, "data");
     const setup = new URL(fs.readFileSync(path.join(core,"setup-link"),"utf8").trim());
-    async function call(action, input, token) {
-      const r = await fetch(setup.origin + "/api/" + action, {
+    async function call(action, input, token, prefix="api") {
+      const r = await fetch(setup.origin + "/" + prefix + "/" + action, {
         method:"POST", headers:{"Content-Type":"application/json", Origin:setup.origin, Authorization:"Bearer " + token},
         body:JSON.stringify(input)
       });
@@ -31,7 +31,7 @@ const { chromium } = require("playwright-core");
     for (const app of ["files","photos"]) await call("set-app",{app,enabled:true},token);
     browser = await chromium.launch({ executablePath:process.env.TEST_BROWSER });
     const viewport = {width:375,height:812};
-    const owner = await browser.newPage({viewport});
+    const owner = await browser.newPage({viewport,hasTouch:true});
     const guest = await browser.newPage({viewport});
     for (const page of [owner,guest]) {
       page.setDefaultTimeout(12000);
@@ -41,6 +41,8 @@ const { chromium } = require("playwright-core");
         const route = new URL(m.location().url || setup.origin).pathname;
         // A fresh tab has no session cookie yet. The app then tries its session token.
         if(page===owner && route==="/api/browser-session" && m.text().includes("401")) return;
+        // The test injects specific processing failures into the DNG upload.
+        if(page===guest && route==="/guest-api/upload" && m.text().includes("422")) return;
         if(route!=="/favicon.ico") errors.push([m.text(),route]);
       });
     }
@@ -61,6 +63,13 @@ const { chromium } = require("playwright-core");
       return url;
     }
     await owner.goto(setup.origin);
+    await owner.locator("#account").click();
+    await owner.locator("#current-look").click();
+    await owner.locator("#appearance").getByText("Tight",{exact:true}).click();
+    await button("Save changes").click();
+    await owner.locator("html[data-density=tight]").waitFor();
+    await owner.reload();
+    await owner.locator("html[data-density=tight]").waitFor();
     await owner.getByRole("link",{name:"Photos",exact:true}).click();
     await button("Photos menu").click();
     await button("Guest links").click();
@@ -77,19 +86,120 @@ const { chromium } = require("playwright-core");
     assert.match(await guest.locator(".notice").innerText(),/GPS/);
     await guest.reload();
     await guest.locator("#choose").waitFor();
-    await guest.locator("#files").setInputFiles(["tests/fixtures/photos-live.jpg","tests/fixtures/photos.heic"]);
+    const files = guest.locator("#files");
+    assert.match(await files.getAttribute("accept"), /image\/x-adobe-dng.*\.dng/);
+    assert.match(await guest.locator("#formats").innerText(), /95 MiB.*[\s\S]*Files/);
+    // Check the picker limits with sparse files, without uploading any of them.
+    function sample(name, mib, extra=0) {
+      const file = path.join(temp,name);
+      fs.writeFileSync(file,"");
+      fs.truncateSync(file,mib*1024*1024+extra);
+      return file;
+    }
+    await files.setInputFiles([sample("limit.dng",95),sample("over.DNG",95,1),
+      sample("limit.jpg",32),sample("over.jpg",32,1)]);
+    const labels = await guest.locator("#queue li span").allTextContents();
+    assert.equal(labels[0],"Ready");
+    assert.match(labels[1],/95 MiB/);
+    assert.equal(labels[2],"Ready");
+    assert.match(labels[3],/32 MiB/);
+
+    const dng = path.join(temp,"photo.DNG");
+    fs.writeFileSync(dng,execFileSync("python3",["scripts/dng_fixture.py","--preview"]));
+    // Keep the JPEG and HEIC successes while retrying only the failed DNG.
+    const failures = [
+      ["metadata", /original in Files/], ["dimensions", /smaller JPEG/],
+      ["preview", /create a preview/], ["import", /ask the organizer/]
+    ];
+    let uploads = 0;
+    await guest.route("**/guest-api/upload",route=>{
+      const failure = failures[uploads++ - 2];
+      if (!failure) return route.continue();
+      return route.fulfill({status:422,headers:{"x-sketos-reason":failure[0],"x-sketos-reference":"1234ABCD"},body:""});
+    });
+    await files.setInputFiles(["tests/fixtures/photos-live.jpg","tests/fixtures/photos.heic",dng]);
     await guest.locator("#send").click();
-    await guest.waitForFunction(()=>document.querySelector("#status").textContent.includes("2 photos sent"));
+    for (const [,message] of failures) {
+      await guest.locator("#queue li.error").filter({hasText:message}).waitFor();
+      assert.match(await guest.locator("#queue li.error").innerText(),/Ref 1234ABCD/);
+      assert.equal(await guest.locator("#queue").getByText("Sent",{exact:true}).count(),2);
+      await guest.getByRole("button",{name:"Retry failed",exact:true}).click();
+    }
+    await guest.waitForFunction(()=>document.querySelector("#status").textContent.includes("1 photo sent"));
+    assert.equal(uploads,3+failures.length);
+    assert.deepEqual(await guest.locator("#queue li span").allTextContents(),["Sent","Sent","Sent"]);
     await button("Review album").click();
     await owner.locator("#photos-toggle").click();
-    await button("Guest links").click();
+    const albumSearch=owner.getByRole("searchbox",{name:"Search albums"});
+    await albumSearch.waitFor();
+    const holiday=button("Christmas pictures");
+    await holiday.locator(".collection-count").filter({hasText:"3 items"}).waitFor();
+    assert.equal(await holiday.getAttribute("aria-current"),"page");
+    await button("New album").click();
+    await owner.getByLabel("Album name",{exact:true}).fill("Private album");
+    await button("Create album").click();
+    await owner.locator("#dialog").waitFor({state:"hidden"});
+    await button("Photos menu").click();
+    const personal=button("Private album");
+    await personal.waitFor();
+    assert.equal(await personal.getAttribute("aria-current"),"page");
+    assert.ok(await holiday.isVisible());
+    const {albums}=await call("guest-links",{},token,"photos-api");
+    const unshared=albums.find(a=>a.name==="Private album");
+    assert.equal(unshared.upload,null);
+    assert.equal(unshared.view,null);
+    const reader={user:"reader",password:"album test password"};
+    await call("add-user",reader,token);
+    const holidayId=albums.find(a=>a.name==="Christmas pictures").id;
+    await call("space-directory",{spaces:{op:"member",space:holidayId,user:reader.user,enabled:true}},token);
+    const session=await call("login",reader,"");
+    const member=await browser.newPage({viewport});
+    await member.addInitScript(t=>sessionStorage.setItem("hearth-core.session",t),session.token);
+    await member.goto(setup.origin);
+    await member.getByRole("link",{name:"Photos",exact:true}).click();
+    await member.getByRole("button",{name:"Photos menu",exact:true}).click();
+    await member.getByRole("button",{name:"Christmas pictures",exact:true}).waitFor();
+    for(const name of ["Private album","Guest links for Christmas pictures"])
+      assert.equal(await member.getByRole("button",{name,exact:true}).count(),0);
+    await member.close();
+    await albumSearch.fill("CHRIST");
+    await personal.waitFor({state:"hidden"});
+    assert.ok(await holiday.isVisible());
+    await albumSearch.fill("");
+    await personal.waitFor();
+    await holiday.click();
+    await owner.locator("#dialog").waitFor({state:"hidden"});
+    await owner.locator(".photo-card").nth(2).waitFor();
+    await button("Photos menu").click();
+    async function checkTightMenu(page,touch) {
+      const row=page.getByRole("button",{name:"Christmas pictures",exact:true});
+      await row.waitFor();
+      const box=await row.boundingBox();
+      assert.ok(touch ? box.height>=44 && box.height<52 : box.height<=36);
+      const gap=await page.locator("#photos-menu").evaluate(menu=>
+        menu.querySelector(".photos-tools").getBoundingClientRect().top-
+        menu.querySelector(".photos-links").getBoundingClientRect().bottom);
+      assert.ok(gap>=0 && gap<10);
+      assert.ok(await page.locator("#dialog").evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+    }
+    await checkTightMenu(owner,true);
+    const desktop=await browser.newPage({viewport:{width:1280,height:900}});
+    await desktop.addInitScript(t=>sessionStorage.setItem("hearth-core.session",t),token);
+    await desktop.goto(setup.origin);
+    await desktop.getByRole("link",{name:"Photos",exact:true}).click();
+    await desktop.getByRole("button",{name:"Photos menu",exact:true}).click();
+    await checkTightMenu(desktop,false);
+    await desktop.close();
+    await button("Guest links for Christmas pictures").click();
     await button("Create view link").click();
     await guest.goto(await copy("view"));
-    await guest.waitForFunction(()=>[...document.querySelectorAll("#gallery img")].filter(i=>i.naturalWidth>0).length===2);
+    await guest.waitForFunction(()=>[...document.querySelectorAll("#gallery img")].filter(i=>i.naturalWidth>0).length===3);
     assert.equal(await guest.locator("#upload").isVisible(),false);
     await guest.locator("#gallery button").first().click();
     await guest.locator("#next").click();
-    assert.equal(await guest.locator("#position").textContent(),"2 of 2");
+    assert.equal(await guest.locator("#position").textContent(),"2 of 3");
+    await guest.locator("#next").click();
+    assert.equal(await guest.locator("#position").textContent(),"3 of 3");
     await guest.locator("#close").click();
     assert.deepEqual(errors,[]);
     assert.ok(requests.every(req=>!req.headers().authorization && !req.headers().cookie && !req.url().includes("#")));
@@ -98,7 +208,7 @@ const { chromium } = require("playwright-core");
     await button("Create upload link").waitFor();
     await guest.goto(upload);
     await guest.getByText("Album unavailable",{exact:true}).waitFor();
-    console.log("Mobile album creation, copy, signed-out uploads, review, gallery and revocation passed.");
+    console.log("Mobile album creation, copy, signed-out JPEG, HEIC and DNG uploads, retries, review, gallery and revocation passed.");
   } catch (e) {
     if (errors.length) console.error(errors);
     if (browser) for (const c of browser.contexts()) for(const p of c.pages())

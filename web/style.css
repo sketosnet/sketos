@@ -528,7 +528,9 @@ legend{margin-bottom:.6em;padding:0}
 #photos-menu #modal-title{display:flex;align-items:center;gap:.5rem;margin:0;font-size:1.45rem}
 #photos-menu #modal-title .text{font:inherit;flex:1;min-width:0;padding:.3rem .75rem}
 #photos-menu .photos-tools{margin-top:auto}
-#photos-menu .photos-links>button.photo-new-space{margin-top:.5rem;border-top:1px solid var(--line);border-radius:0;color:var(--accent)}
+#photos-menu .photo-new-album{color:var(--accent)}
+.photo-album-row{display:flex;align-items:center;gap:.25rem}
+.photos-menu .photo-album-row .icon{width:var(--tap);padding:0;justify-content:center;color:var(--muted)}
 @media(min-width:900px){
   body:has(#dialog.photos-pane[open]) .shell{margin-right:0;margin-left:var(--side)}
 }
@@ -1020,6 +1022,35 @@ body:has(.floating-music-player:not([hidden])) #view{padding-bottom:6rem}
 .photo-menu-list{max-height:17rem;overflow:auto;scrollbar-gutter:stable}
 .photo-menu-list p{padding:.25rem .7rem;font-size:.85rem}
 #photos-menu .photos-tools>.control-select{margin-top:.85rem}
+
+/* Music and Audiobooks reuse the sidebar. Keep these compact rows in Photos. */
+[data-density=tight] [data-page=photos] #dialog.photos-pane:has(#photos-menu,.photo-album-form,.photo-guest){padding:var(--space)}
+[data-density=tight] [data-page=photos] #photos-menu{gap:.35rem}
+[data-density=tight] [data-page=photos] #photos-menu #modal-title .text{padding:.12rem .45rem;font-size:1.18rem}
+[data-density=tight] [data-page=photos] #photos-menu .text{padding:.2rem .45rem;gap:.5rem;font-size:.9rem}
+[data-density=tight] [data-page=photos] #photos-menu .collection-label{display:flex;align-items:baseline;flex-wrap:wrap;gap:.1rem .5rem}
+[data-density=tight] [data-page=photos] #photos-menu .collection-count{margin:0;white-space:nowrap}
+[data-density=tight] [data-page=photos] #photos-menu .photos-tools{margin-top:0;padding-top:.15rem}
+[data-density=tight] [data-page=photos] #photos-menu .photos-tools>.control-select{margin-top:.4rem}
+[data-density=tight] [data-page=photos] #photos-menu h3{margin:.4rem .45rem .1rem}
+[data-density=tight] [data-page=photos] .photo-menu-section{margin:.2rem 0;padding:0}
+[data-density=tight] [data-page=photos] .photo-menu-section summary{padding:.25rem .45rem}
+[data-density=tight] [data-page=photos] .photo-menu-search{width:calc(100% - .6rem);margin:0 .3rem .15rem;padding:.2rem .5rem;height:min(var(--tap),2.2rem)}
+[data-density=tight] [data-page=photos] .photo-menu-list p{padding:.15rem .45rem}
+[data-density=tight] [data-page=photos] #dialog.photos-pane:has(.photo-album-form,.photo-guest) .photo-back{margin-bottom:.25rem}
+[data-density=tight] [data-page=photos] :is(.photo-album-form,.photo-guest){gap:.5rem}
+[data-density=tight] [data-page=photos] :is(.photo-album-form,.photo-guest) :is(p,small){line-height:1.35}
+[data-density=tight] [data-page=photos] :is(.photo-album-form,.photo-guest) :is(input,.select-trigger,.btn){padding:.3rem .6rem;margin-top:.2rem}
+[data-density=tight] [data-page=photos] .photo-guest .warning{padding:.45rem .6rem}
+[data-density=tight] [data-page=photos] .photo-guest-content>.text{margin-bottom:.1rem}
+[data-density=tight] [data-page=photos] .photo-guest-link{gap:.3rem;padding-block:.5rem}
+[data-density=tight] [data-page=photos] #panel .photo-guest .app-controls{gap:.35rem}
+@media(hover:hover) and (pointer:fine){
+  [data-density=tight] [data-page=photos] #dialog.photos-pane:has(#photos-menu,.photo-album-form,.photo-guest){--tap:2rem}
+}
+@media(pointer:coarse){
+  [data-density=tight] [data-page=photos] .photo-menu-search{font-size:1rem}
+}
 
 .photo-info-basics{display:grid;gap:.8rem;padding-bottom:.75rem;border-bottom:1px solid var(--line)}
 .photo-info-basic{display:grid;gap:.2rem;min-width:0}

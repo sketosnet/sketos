@@ -15,6 +15,8 @@ import tempfile
 import time
 import unittest
 
+import dng_fixture
+
 BINARY=Path(sys.argv.pop(1) if len(sys.argv)>1 and not sys.argv[1].startswith('-') else 'target/debug/hearth-server').resolve()
 CHUNK=4*1024*1024
 
@@ -173,6 +175,86 @@ class Photos(unittest.TestCase):
         self.assertEqual(self.guest(view,'preview/'+public_id),preview)
         self.photos('tag-photos',dict(album=album,ids=[item['id']],enabled=False))
         self.guest(view,'preview/'+public_id,status=404)
+
+    def test_guest_dng_keeps_raw_and_shares_clean_jpeg(self):
+        for embedded in (False,True):
+            with self.subTest(embedded=embedded):
+                original=dng_fixture.dng(embedded)
+                title='Bayer' if embedded else 'Linear'
+                album=self.photos('create-album',{'title':title})['id']
+                upload=self.guest_key(album,'upload')
+                self.assertEqual(json.loads(self.guest(upload,'upload',original)),{'ok':True})
+                item,=self.photos('album-items',dict(album=album))['items']
+                self.assertEqual(item['kind'],'photo')
+                self.assertEqual(Path(item['name']).suffix.lower(),'.dng')
+                fields=self.photos('info-cached',{'id':item['id']})
+                self.assertEqual(fields['Hearth:CameraModel'],'Fixture Camera')
+                self.assertAlmostEqual(fields['Hearth:Location']['latitude'],40.25)
+                self.assertAlmostEqual(fields['Hearth:Location']['longitude'],-73.75)
+                ticket,cookie=self.ticket(item['id'])
+                self.assertEqual(self.request('GET',ticket['url'],headers={'Cookie':cookie},token='')[1],original)
+                for variant in ('thumbnail','preview'):
+                    _,fresh=self.request('GET',ticket[variant]+'?refresh=true',headers={'Cookie':cookie},token='')
+                    self.assertTrue(fresh.startswith(b'\xff\xd8'))
+                    size=subprocess.check_output(['exiftool','-s3','-ImageSize','-'],input=fresh).strip()
+                    self.assertEqual(size,b'80x60' if embedded else b'64x48')
+                view=self.guest_key(album,'view')
+                position,=json.loads(self.guest(view))['photos']
+                preview=self.guest(view,'preview/'+position)
+                tags,=json.loads(subprocess.check_output([
+                    'exiftool','-j','-n','-FileType','-GPS:All','-Model','-'
+                ],input=preview))
+                self.assertEqual(tags['FileType'],'JPEG')
+                self.assertEqual(set(tags),{'SourceFile','FileType'})
+
+    def test_guest_multi_image_jpeg(self):
+        album=self.photos('create-album',{'title':'JPEG'})['id']
+        upload=self.guest_key(album,'upload')
+        # Some cameras append a second JPEG. Keep both images in the original.
+        jpg=(Path(__file__).resolve().parents[1]/'tests/fixtures/photos-live.jpg').read_bytes()
+        self.guest(upload,'upload',jpg+jpg)
+        item,=self.photos('album-items',dict(album=album))['items']
+        ticket,cookie=self.ticket(item['id'])
+        self.assertEqual(self.request('GET',ticket['url'],headers={'Cookie':cookie},token='')[1],jpg+jpg)
+        view=self.guest_key(album,'view')
+        position,=json.loads(self.guest(view))['photos']
+        self.assertEqual(self.guest(view,'preview/'+position).count(b'\xff\xd8'),1)
+
+    def test_guest_limits_use_content_not_headers(self):
+        album=self.photos('create-album',{'title':'Size limits'})['id']
+        upload=self.guest_key(album,'upload')
+        # Chunked requests without Content-Length. Split the signature across chunks.
+        def chunks(data):
+            yield data[:1]
+            yield data[1:]
+            yield from [bytes(1024*1024)] * 32
+        jpg=(Path(__file__).resolve().parents[1]/'tests/fixtures/photos-live.jpg').read_bytes()
+        self.request('POST','/guest-api/upload',chunks(jpg),{'X-Sketos-Album':upload,
+                     'Content-Type':'image/x-adobe-dng'},413,token='')
+        self.guest(upload,'upload',chunks(dng_fixture.dng(True)))
+        self.assertEqual(json.loads(self.guest(upload))['remaining'],499)
+
+    def test_guest_dng_rejects_plain_tiff_and_missing_pixels(self):
+        album=self.photos('create-album',{'title':'Raw photos'})['id']
+        upload=self.guest_key(album,'upload')
+        self.guest(upload,'upload',dng_fixture.rgb_tiff(),(415,422))
+        # Leave the valid DNG directory and camera tags, but strip all pixel data.
+        raw=dng_fixture.dng()
+        tags,=json.loads(subprocess.check_output(['exiftool','-j','-n','-StripOffsets','-'],input=raw))
+        offset=int(str(tags['StripOffsets']).split()[0])
+        head,_=self.request('POST','/guest-api/upload',raw[:offset],{'X-Sketos-Album':upload},422,token='')
+        self.assertEqual(head['x-sketos-reason'],'preview')
+        reference=head['x-sketos-reference']
+        self.assertRegex(reference,r'^[0-9A-F]{8}$')
+        entries=next(log['entries'] for log in self.api('logs')['sections'] if log['id']=='media')
+        message,=[row['message'] for row in entries if reference in row['message']]
+        self.assertIn('preview',message)
+        self.assertIn('dng',message)
+        self.assertIn('422',message)
+        for private in (upload,album,'Raw photos','Fixture Camera','40.25','-73.75'):
+            self.assertNotIn(private,message)
+        self.assertEqual(self.photos('album-items',dict(album=album))['items'],[])
+        self.assertEqual(json.loads(self.guest(upload))['remaining'],500)
 
     def test_guest_view_is_a_snapshot_and_can_be_revoked_independently(self):
         album=self.photos('create-album',{'title':'Reunion'})['id']
