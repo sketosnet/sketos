@@ -4,35 +4,35 @@ Hash: SHA256
 Architectures: amd64 arm64
 Codename: dev
 Components: main
-Date: Fri, 25 Dec 2026 22:13:19 +0000
-Valid-Until: Fri, 08 Jan 2027 22:13:19 +0000
+Date: Fri, 25 Dec 2026 22:37:25 +0000
+Valid-Until: Fri, 08 Jan 2027 22:37:25 +0000
 Label: Sketos
 Origin: Sketos
 Suite: dev
 MD5Sum:
- baecd6642c165361036e4d9966f21e77             1520 main/binary-amd64/Packages
- 40e6769bb32188d2279326e5b514a955              652 main/binary-amd64/Packages.gz
- 54688929aab370ad44fe72c0e8c3fc73             1520 main/binary-arm64/Packages
- b381e1ef9639b801fa9bcd67cb7af278              650 main/binary-arm64/Packages.gz
+ a24e9284e7f380fb2945d782a57bc30f             2280 main/binary-amd64/Packages
+ 9146a07cc3f7a69e5944c59753d5859d              760 main/binary-amd64/Packages.gz
+ 93700ca0a1723cbb3bbbff318b79a53f             2280 main/binary-arm64/Packages
+ 15d37472305a78d29e9cdac225ce2365              758 main/binary-arm64/Packages.gz
 SHA1:
- 392e1fba1531400552fd033b5707631c350e4b21             1520 main/binary-amd64/Packages
- eaf5dd1635e8da1e7f04979d72789370690b933c              652 main/binary-amd64/Packages.gz
- d40c001e899f77ef88f49f47a37cff0d8c8313f1             1520 main/binary-arm64/Packages
- 8ad399e2e7b029d99d59687bfffe0f2b512e2c56              650 main/binary-arm64/Packages.gz
+ a393036dc1ad2bf8c81ad23277acde7e83dc811d             2280 main/binary-amd64/Packages
+ 49ae8f14b212a9a26695338d9f84fa29ec866637              760 main/binary-amd64/Packages.gz
+ f50923b2cc2f05ec0aa51a6af448655ca8899c53             2280 main/binary-arm64/Packages
+ 09b913eab812721bbac37a5d72a9e0a9cf10c137              758 main/binary-arm64/Packages.gz
 SHA256:
- c674b109969a9a15deee31327be5b5798cde720f7643260fadb3285832f811ae             1520 main/binary-amd64/Packages
- fc3421c52988ea78e262c6c519730b650f7f120f8b3eac3229ae9fe6cddc71ed              652 main/binary-amd64/Packages.gz
- 1eae4df8be2a8738c99d9796bc5c7c46e26e0c3700c3e4d7b876bd26a0649388             1520 main/binary-arm64/Packages
- cb27c47153cdfba309738dc5d77d16131da566a01f93d44655cac6fe7cd63843              650 main/binary-arm64/Packages.gz
+ 024cc26d12cef47e2ab17e906f3350a91ab5ba25634e8039c242eb35d1ff1493             2280 main/binary-amd64/Packages
+ 4dbf2243e0bafece29a9cb2cf12e22130c35101d1a0f6b19251c71215011d820              760 main/binary-amd64/Packages.gz
+ cf5ebd112a8ff8fd2881b0733482da7e387de82a15c19cfcd1598ba3238b960a             2280 main/binary-arm64/Packages
+ 354a81a90d90949b498917fcb7e2b785cdaa114ef15a17bf370ec63ef0eb7813              758 main/binary-arm64/Packages.gz
 SHA512:
- 9858501c263946d20149b12085d39591851e69f3758cd8d816f7170d9d25ffa3b44194f35ef5edd3b670e3e1413bf41ebc866e1bdfd6a99cfd08eeef9bde3d89             1520 main/binary-amd64/Packages
- b52479c6efceb78a39052a44277017e16b7deaba3f204cca8156daadc1903fcdfe1cb28daf75e93ca8b2610c7d0766b8e6e4460969510e02dfb5b341e4d923a4              652 main/binary-amd64/Packages.gz
- 178535082b31169c0cb8348ba8a64a8552f2ef2c8d05e169e1212dc25136f29bb201885aaf3be245ee41c24a909ea9dd2c3257517c231323fb4dd90fb23312d8             1520 main/binary-arm64/Packages
- 37299d652a3c1b37c04b9831fafad20f998e19cb3fcceb8941784dceb0a48f69b296245f915dd23128960a379f3fd29117e595f6b68c9431d61c5177eb083df0              650 main/binary-arm64/Packages.gz
+ 187ae4d1b74570a3557a826a16ff10117509473fec1fadda5db0f4df95e4073462a916b67b8e96f89f882bd3782d96ae7416045bfbb34b220d9b3616d9921d88             2280 main/binary-amd64/Packages
+ 471ac661fe14d6faa2e7951df7bf4ddbde878abc3c95dee82e3aa0d987a0920c163ddaa1126ea9657b52a4bdd5c5c8cabfa19ce0c20683c3e4fc533eba6396d1              760 main/binary-amd64/Packages.gz
+ e03b3b7c4b9723d0e851cda4647a47ba897bca6fc6d29d4a5db22061d866d38f461cf6b8d29e3f501e943658bdfc510d89aadda5aacbaa22e3da69e028556e95             2280 main/binary-arm64/Packages
+ 92915ee0051376602a701fd77005fdec6fea8c47b957aebadd4aa399955fb17a170629e1e7c5e2c0a19f689b27d6670e53eeefe44df86cdcb3dde03b6699010b              758 main/binary-arm64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iHUEARYIAB0WIQRGWOKmUBw/iJKlsRAcxX6vt29jSAUCay7qfwAKCRAcxX6vt29j
-SESwAQCorsD362gPVzm6FeMEu26CKbrHCPHCGBdjTgKPrGmZWgD/fqf11Xskmw3w
-dRu1iyLue83DVbPV42s1ZPqxhrz0Rwg=
-=n+1u
+iHUEARYIAB0WIQRGWOKmUBw/iJKlsRAcxX6vt29jSAUCay7wJQAKCRAcxX6vt29j
+SNeOAQCVLb85cS8wOp/GAIp2JNlPG5cYi/7fuQuEoJsxfPNhdwD/acjyQxdDvtH7
+QPxlaZKL8wORHb0lq0IGWslpag/9tgQ=
+=bVls
 -----END PGP SIGNATURE-----
