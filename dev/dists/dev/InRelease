@@ -4,8 +4,8 @@ Hash: SHA256
 Architectures: amd64 arm64
 Codename: dev
 Components: main
-Date: Fri, 25 Dec 2026 23:52:48 +0000
-Valid-Until: Fri, 08 Jan 2027 23:52:48 +0000
+Date: Tue, 29 Dec 2026 12:58:47 +0000
+Valid-Until: Tue, 12 Jan 2027 12:58:47 +0000
 Label: Sketos
 Origin: Sketos
 Suite: dev
@@ -31,8 +31,8 @@ SHA512:
  be4c8aadd677737ff31311eb944b7d11cc843b28e36d3e8b98b15bcd99446da95ec7faf7f446d4b289d14419e08e7e09130315df0adf7c72024b96ba86007b80              972 main/binary-arm64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iHUEARYIAB0WIQRGWOKmUBw/iJKlsRAcxX6vt29jSAUCay8B0AAKCRAcxX6vt29j
-SKU0AQClY7AliTFJCBQGutd4CEbjuuvFVwJKsgjKkVz9ChOVWQD+IiwPLnde2ajX
-Enu1a4Z9WW67veJ6QCJjEeCniqEy8Qw=
-=3D/5
+iHUEARYIAB0WIQRGWOKmUBw/iJKlsRAcxX6vt29jSAUCazOuhwAKCRAcxX6vt29j
+SJLqAP0ZqiymfrDGWxXK8L/B/Yy0AsCszUDSqjdjt+wG+LwmlQD+LH86Fx9dIFea
+50cQ7m0Qqy27p+X5VXSGVtTsPT4PKQE=
+=hDqw
 -----END PGP SIGNATURE-----
