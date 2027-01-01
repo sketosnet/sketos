@@ -4,6 +4,8 @@
 mod control;
 #[path = "server/file_api.rs"]
 mod file_api;
+#[path = "server/finances_api.rs"]
+mod finances_api;
 #[path = "server/drive_import.rs"]
 mod drive_import;
 #[cfg(all(unix, any(target_os = "macos", test)))]
@@ -791,6 +793,14 @@ async fn main() -> Result<()> {
         .route("/apps/{id}", get(shortcuts::shell))
         .route("/apps/{id}/manifest.webmanifest", get(shortcuts::manifest))
         .route("/apps/{id}/icon.png", get(shortcuts::icon))
+        .route("/finances.js", get(|| async {
+            ([(header::CONTENT_TYPE, "text/javascript")], web_asset("finances.js", include_str!("../../web/finances.js")))
+        }))
+        .route("/finances.css", get(|| async {
+            ([(header::CONTENT_TYPE, "text/css")], web_asset("finances.css", include_str!("../../web/finances.css")))
+        }))
+        // A recovery file contains up to 12 MiB of ciphertext, base64 encoded.
+        .route("/finances-api", post(finances_api::handle).layer(DefaultBodyLimit::max(18 * 1024 * 1024)))
         .merge(file_api::router())
         .merge(photos_api::router())
         .route("/api/{action}", post(api))

@@ -533,11 +533,23 @@ impl Service {
             .ok_or(Failure::Denied)?;
         Ok((owner.user.clone(), s.app, s.write, s.session.clone()))
     }
+    pub(super) fn finance_user(&mut self, key: &str) -> Result<(String, bool, String)> {
+        self.expire();
+        let (user, app, _, session) = self.access(key, None)?;
+        if app != App::Finances
+            || self.sessions.get(&session).is_none_or(|s| s.public_rp.is_some())
+            || !self.core.app_allowed(&user, app)
+            || !Workspace::app_enabled(&self.core, app)?
+        {
+            return Err(Failure::Forbidden);
+        }
+        Ok((user.clone(), user == self.core.admin(), sessions::digest(&session)))
+    }
     fn app_call(&mut self, action: &str, key: &str, p: Change) -> Result<Value> {
         use Failure::*;
         let (user, app, _, session) = self.access(key, None)?;
         let mut db = Workspace::open(&self.core)?;
-        if matches!(app, App::Music | App::Photos | App::Audiobooks)
+        if matches!(app, App::Music | App::Photos | App::Audiobooks | App::Finances)
             || !db.enabled.contains(&app)
             || !self.core.app_allowed(&user, app)
         {
@@ -1117,7 +1129,7 @@ impl Service {
         }
         if action == "launch" {
             let app = p.app.ok_or(Invalid("Choose an application."))?;
-            if !self.core.app_allowed(&user, app) || !Workspace::app_enabled(&self.core, app)? {
+            if (p.public && app == App::Finances) || !self.core.app_allowed(&user, app) || !Workspace::app_enabled(&self.core, app)? {
                 return Err(Forbidden);
             }
             let opened = self.launch(bearer, app, None, false)?;
@@ -1143,7 +1155,7 @@ impl Service {
                         workspace
                             .enabled
                             .iter()
-                            .filter(|a| self.core.app_allowed(&user, **a))
+                            .filter(|a| !(p.public && **a == App::Finances) && self.core.app_allowed(&user, **a))
                             .collect::<Vec<_>>()
                     );
                     if user == self.core.admin() {

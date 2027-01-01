@@ -24,6 +24,7 @@ mod storage;
 pub use storage::{StorageUsage, family, large_files, spaces};
 #[path = "workspace/photos.rs"]
 pub mod photos;
+pub mod finances;
 
 const FORMAT: &str = "hearth-workspace-1";
 
@@ -39,6 +40,7 @@ pub enum App {
     Mail,
     Music,
     Audiobooks,
+    Finances,
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -66,7 +68,7 @@ impl Content {
             return false;
         }
         let allowed: &[&str] = match app {
-            App::Music | App::Photos | App::Audiobooks => return false,
+            App::Music | App::Photos | App::Audiobooks | App::Finances => return false,
             App::Files | App::Notes => &[],
             App::People => &["email", "phone", "group"],
             App::Events => &["date", "time", "location", "zone"],
@@ -394,7 +396,7 @@ impl Workspace {
     }
     pub fn change(&mut self, app: App, user: &str, action: &str, mut p: Change) -> Outcome {
         use Error::*;
-        if matches!(app, App::Photos | App::Music | App::Audiobooks) || !self.enabled.contains(&app)
+        if matches!(app, App::Photos | App::Music | App::Audiobooks | App::Finances) || !self.enabled.contains(&app)
         {
             return Err(Denied);
         }

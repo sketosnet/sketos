@@ -36,6 +36,8 @@ survives restarts. Failed builds leave the previous server running. Stop with
 Ctrl+C, or `python3 scripts/dev.py --stop` from another terminal.
 Set `HEARTH_DEV_PORT` to select a different port. Requires Python 3 and Rust.
 
+[Try the Finances preview with a disposable household](docs/finances-mvp.md)
+
 ## Build locally
 
 Install Rust 1.95 or newer (`brew install rust` on macOS) and a C compiler
