@@ -4,6 +4,8 @@
 
 **Direction agreed on 11 December 2026.** Keep Core useful on its own. Bring performance monitoring and read-only storage discovery into the same release so an administrator can diagnose a slow server before changing its storage. These versions express the intended order of work. Each needs its own verification before release.
 
+**Proposed application.** The [Finances roadmap](finances/README.md) has its own design review, accounting and recovery checks. It has no assigned release yet.
+
 ## Next milestones · 12 December 2026
 
 The Mac service is on main. Its system account and loopback-only console are the starting point. These milestones are development targets. A later feature can be tested on loopback before an earlier release is ready. A version number alone never enables network access or disk changes.

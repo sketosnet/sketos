@@ -1,0 +1,30 @@
+entry_id,date,phase,description,account,class,debit_cents,credit_cents
+J01,2027-01-01,base,Opening,checking,asset,240000,0
+J01,2027-01-01,base,Opening,savings,asset,300000,0
+J01,2027-01-01,base,Opening,card,liability,0,42000
+J01,2027-01-01,base,Opening,opening,equity,0,498000
+J02,2027-01-03,base,Payday,checking,asset,210000,0
+J02,2027-01-03,base,Payday,pay,income,0,210000
+J03,2027-01-04,base,January rent,rent,expense,135000,0
+J03,2027-01-04,base,January rent,checking,asset,0,135000
+J04,2027-01-06,base,Market basket,groceries,expense,8640,0
+J04,2027-01-06,base,Market basket,card,liability,0,8640
+J05,2027-01-08,base,Move to savings,savings,asset,30000,0
+J05,2027-01-08,base,Move to savings,checking,asset,0,30000
+J06,2027-01-10,base,Corner store,groceries,expense,4950,0
+J06,2027-01-10,base,Corner store,household,expense,1500,0
+J06,2027-01-10,base,Corner store,card,liability,0,6450
+J07,2027-01-12,base,Corner store refund,card,liability,1000,0
+J07,2027-01-12,base,Corner store refund,household,expense,0,1000
+J08,2027-01-13,base,Jacket sold,wallet,asset,4500,0
+J08,2027-01-13,base,Jacket sold,sales,income,0,4500
+J09,2027-01-13,base,Shoes sold,wallet,asset,3500,0
+J09,2027-01-13,base,Shoes sold,sales,income,0,3500
+J10,2027-01-14,base,Shirt,clothing,expense,2000,0
+J10,2027-01-14,base,Shirt,wallet,asset,0,2000
+J11,2027-01-15,base,Vinted payout,checking,asset,6000,0
+J11,2027-01-15,base,Vinted payout,wallet,asset,0,6000
+J12,2027-01-16,base,Card payment,card,liability,20000,0
+J12,2027-01-16,base,Card payment,checking,asset,0,20000
+J13,2027-01-17,review,Green Market,groceries,expense,3875,0
+J13,2027-01-17,review,Green Market,checking,asset,0,3875

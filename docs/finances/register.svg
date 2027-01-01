@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 694" width="1100" height="694" role="img" aria-labelledby="name desc">
+  <title id="name">Sketos Finances · checking register concept</title>
+  <desc id="desc">The left column lists household accounts. Checking shows a bank purchase awaiting review, a separate pending hold and six posted entries. The selected card payment reduced cash and debt equally.</desc>
+  <style>
+    text {font: 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; fill:#192e43;font-variant-numeric:tabular-nums}
+    .fine {font-size:13px;fill:#56697d}
+    .group {font-size:11.5px;font-weight:650;fill:#576b80;letter-spacing:1.1px}
+    .title {font-size:23px;font-weight:650;letter-spacing:-.6px}
+    .bold {font-weight:600}
+    .active {fill:#214fad;font-weight:600}
+    .plus {fill:#11674e}
+    .amount {text-anchor:end}
+    .rule {fill:none;stroke:#dee5ee}
+  </style>
+  <rect x="1" y="1" width="1098" height="692" rx="15" fill="#fff" stroke="#ced9e3"/>
+  <path d="M2 66H251V692H16Q2 692 2 678Z" fill="#f5f8fc"/>
+  <path d="M1 66H1099M251 66V693" class="rule"/>
+  <g transform="translate(22 16)">
+    <path fill="#2456bf" d="M16 0C18 9 3 12 3 21a13 13 0 0 0 26 0C29 13 22 4 16 0"/>
+    <path fill="#efab73" d="M17 14c1 6-7 7-7 13a7 7 0 0 0 14 0c0-5-3-9-7-13"/>
+  </g>
+  <text x="65" y="41" style="font-size:20px;font-weight:650">Sketos Finances</text>
+  <text x="282" y="40" class="active">Register</text>
+  <rect x="282" y="63" width="59" height="3" fill="#2456bf"/>
+  <text x="377" y="40">Net worth</text>
+  <text x="480" y="40">Income &amp; spending</text>
+  <text x="645" y="40">Retirement</text>
+  <text x="1072" y="40" class="fine amount">Household   /   Admin</text>
+  <text x="23" y="105" class="group">EVERYDAY MONEY</text>
+  <rect x="12" y="119" width="226" height="42" rx="8" fill="#e2ecff"/>
+  <g>
+    <text x="23" y="145" class="active">Checking</text><text x="227" y="145" class="amount active">$2,710.00</text>
+    <text x="23" y="188">Savings</text><text x="227" y="188" class="amount">$3,300.00</text>
+    <text x="23" y="230">Vinted wallet</text><text x="227" y="230" class="amount">$0.00</text>
+    <text x="23" y="278" class="group">CARDS &amp; LOANS · OWED</text>
+    <text x="23" y="315">Everyday card</text><text x="227" y="315" class="amount">$360.90</text>
+    <text x="23" y="357">Mortgage</text><text x="227" y="357" class="amount">$234,000</text>
+    <text x="23" y="405" class="group">RETIREMENT</text>
+    <text x="23" y="442">Work 401(k)</text><text x="227" y="442" class="amount">$46,200</text>
+    <text x="23" y="484">Roth IRA</text><text x="227" y="484" class="amount">$12,800</text>
+    <text x="23" y="532" class="group">PROPERTY</text>
+    <text x="23" y="569">Home</text><text x="227" y="569" class="amount">$380,000</text>
+    <path class="rule" d="M22 608H227"/>
+    <text x="23" y="649" class="active">＋ Add account</text>
+  </g>
+  <text x="281" y="112" class="title">Checking</text>
+  <text x="281" y="138" class="fine">January 2027  ·  Bank posted $2,671.25 through Jan 17</text>
+  <text x="1069" y="112" class="title amount">$2,710.00</text>
+  <text x="1069" y="138" class="fine amount">In your books</text>
+  <rect x="281" y="161" width="788" height="56" rx="8" fill="#fcf1e4"/>
+  <text x="296" y="195" style="fill:#87440f;font-weight:600">Needs review</text>
+  <text x="440" y="195">Jan 17   ·   Green Market</text>
+  <text x="930" y="195" class="amount bold">−$38.75</text>
+  <rect x="959" y="172" width="95" height="34" rx="7" fill="#2456bf"/>
+  <text x="1006" y="194" text-anchor="middle" style="fill:white;font-weight:600">Review</text>
+  <text x="295" y="245" class="fine">Pending  ·  Jan 18  ·  Café $12.60 hold  ·  Excluded from posted balances</text>
+  <path class="rule" d="M281 267H1069M281 303H1069M281 477H1069M281 523H1069M281 569H1069M281 615H1069"/>
+  <text x="295" y="290" class="fine">Date</text><text x="380" y="290" class="fine">Activity</text><text x="570" y="290" class="fine">Category or account</text><text x="894" y="290" class="fine amount">Change</text><text x="1054" y="290" class="fine amount">Balance</text>
+  <rect x="281" y="304" width="788" height="127" rx="6" fill="#eff5ff"/>
+  <path d="M282 305V430" stroke="#2456bf" stroke-width="3"/>
+  <text x="295" y="332">Jan 16</text><text x="380" y="332" class="active">Card payment</text><text x="570" y="332">Everyday card</text><text x="894" y="332" class="amount">−$200.00</text><text x="1054" y="332" class="amount bold">$2,710.00</text>
+  <text x="380" y="364" class="bold">Transfer  ·  Matched on both sides</text>
+  <text x="380" y="389">Checking fell by $200 and you owe $200 less. You already counted the purchases.</text>
+  <text x="380" y="414" class="active" style="font-size:13px">▸  Show the journal entry</text>
+  <text x="295" y="460">Jan 15</text><text x="380" y="460">Vinted payout</text><text x="570" y="460">Vinted wallet</text><text x="894" y="460" class="amount plus">+$60.00</text><text x="1054" y="460" class="amount">$2,910.00</text>
+  <text x="295" y="506">Jan 8</text><text x="380" y="506">Move to savings</text><text x="570" y="506">Savings</text><text x="894" y="506" class="amount">−$300.00</text><text x="1054" y="506" class="amount">$2,850.00</text>
+  <text x="295" y="552">Jan 4</text><text x="380" y="552">January rent</text><text x="570" y="552">Rent</text><text x="894" y="552" class="amount">−$1,350.00</text><text x="1054" y="552" class="amount">$3,150.00</text>
+  <text x="295" y="598">Jan 3</text><text x="380" y="598">Payday</text><text x="570" y="598">Pay</text><text x="894" y="598" class="amount plus">+$2,100.00</text><text x="1054" y="598" class="amount">$4,500.00</text>
+  <text x="295" y="644">Jan 1</text><text x="380" y="644">Opening</text><text x="570" y="644">Starting balance</text><text x="894" y="644" class="amount plus">+$2,400.00</text><text x="1054" y="644" class="amount">$2,400.00</text>
+</svg>

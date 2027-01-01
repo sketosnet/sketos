@@ -6,6 +6,8 @@
 
 See the [Music draft and parity ledger](music.md) for the additional Family and personal media application.
 
+[Finances](finances/README.md) is a proposed household bookkeeping app. [Review the account and register designs](finances/design.md) before implementation.
+
 ## Relationship to Core
 
 The [standalone server](decisions/0007-standalone-core.md) launches without any application installed. The [development preview](preview.md) includes limited versions of seven apps. The design targets below extend beyond this build. Owners can disable an individual application while preserving its data. Restoring Core must make administration available even if a package cannot be restored. An app receives grants through the same platform interfaces as an extension.
