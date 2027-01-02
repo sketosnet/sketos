@@ -710,7 +710,7 @@ impl Core {
                     .state
                     .app_spaces
                     .get(&app)
-                    .is_none_or(|space| self.member_of(user, space)))
+                    .map_or(app != App::Finances, |space| self.member_of(user, space)))
     }
 
     pub fn restrict_app(&mut self, app: App, space: &str) -> Result<()> {

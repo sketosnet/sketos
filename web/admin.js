@@ -497,7 +497,7 @@ function navigation(){
   document.body.classList.toggle("empty-picker",tab==="Apps"&&!state.appError&&!state.apps.length);
   $("#server-activity").hidden=!state.admin;
   document.body.dataset.page=tab;
-  $(".brand").textContent=tab==="photos"?"Sketos Photos":tab==="music"?"Sketos Music":tab==="audiobooks"?"Sketos Audiobooks":"Sketos";
+  $(".brand").textContent=tab==="photos"?"Sketos Photos":tab==="music"?"Sketos Music":tab==="audiobooks"?"Sketos Audiobooks":tab==="finances"?"Sketos Finances":"Sketos";
   $("#avatar").textContent=state.user[0].toUpperCase();
   $("#username").textContent=state.user;
   rail.replaceChildren();
@@ -1086,7 +1086,7 @@ function overviewSettings(){
   const core=state.backups?.[0],full=state.bundles?.[0];
   const coverage=full?"Household · "+time(full):!state.bundles?"Household copies unavailable":core?"Core only · "+time(core):"No household backup yet";
   line(backups,coverage,full?"Local copy on this disk. Keep a verified copy and its key on separate media in case this disk fails.":
-    "Household backups include your apps. A Core backup alone leaves out app content.",
+    "Household backups exclude Finances and large libraries. A Core backup alone leaves out app content.",
     button("Manage backups",()=>navigate("Backups"),"btn","backup"));
   if(full&&core>full)backups.append(el("small","","Newer Core-only copy · "+time(core)));
   if(!state.backups)backups.append(el("p","warning","Core backup list unavailable. Check the backup folder."));

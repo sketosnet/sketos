@@ -9,6 +9,7 @@ const firstParty={
   people:{name:"People",create:"New contact",title:"Full name",body:"Notes",description:"Keep household contacts and export individual vCards.",fields:[["email","Email","email"],["phone","Phone","tel"],["group","Address book"]],path:"M4 3h15v18H4zM2 7h4M2 16h4M9 16a3 3 0 0 1 6 0M14 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0"},
   events:{name:"Events",create:"New event",title:"Event name",body:"Details",description:"Plan dates, share events and download calendar files.",fields:[["date","Date","date"],["time","Start time","time"],["zone","Time zone"],["location","Location"]],path:"M3 5h18v16H3zM3 10h18M8 3v4M16 3v4M8 15h2M14 15h2"},
   tasks:{name:"Tasks",create:"New task",title:"Task",body:"Details",description:"Assign household work, set due dates and track completion.",fields:[["assignee","Assign to username"],["due","Due date","date"]],path:"M4 4h16v16H4zM8 12l3 3 6-7"},
+  finances:{name:"Finances",description:"Track household accounts, spending, retirement and net worth. Use the separate Finances backup.",path:"M3 6h18v14H3zM3 6l13-3v3M21 11h-7v5h7M16 13.5h1"},
   mail:{name:"Mail",create:"New draft",title:"Subject",body:"Message",description:"Import .eml messages and write private drafts. Local only.",fields:[["to","Recipient","email"]],path:"M3 5h18v14H3zM3 6l9 7 9-7"}
 };
 function appSettings(id,openSettings=title=>show(title,"settings")) {
@@ -33,7 +34,7 @@ function appSettings(id,openSettings=title=>show(title,"settings")) {
     const originals=section("Originals maintenance");
     musicOrganizerSettings(originals).catch(error=>{if(originals.isConnected)originals.append(el("p","warning",error.message));});
   }
-  if(id!=="music"&&id!=="audiobooks"){
+  if(id!=="music"&&id!=="audiobooks"&&id!=="finances"){
     const storage=section("Storage");
     appStorageSettings(id,storage).catch(error=>{
       if(storage.isConnected)storage.append(el("p","warning",error.message));
@@ -41,11 +42,11 @@ function appSettings(id,openSettings=title=>show(title,"settings")) {
   }
   const access=section("Access");
   const form=el("form"),{element:label,input:select}=UIControls.select({label:"Who can open this app?",name:"space"});
-  select.add(new Option("All active members",""));
+  select.add(new Option(id==="finances"?"Administrator only":"All active members",""));
   for(const space of state.spaceDirectory)select.add(new Option("Space · "+space.name,space.id));
   if(!state.familySharing&&state.appSpaces[id]==="Family")select.add(new Option(state.sharedName+" (sharing off)","Family"));
   select.value=state.appSpaces[id]||"";
-  label.append(select);form.append(label,el("small","","The administrator always has access. Space membership opens the app. Item sharing stays separate. Changing this setting ends existing app keys."));
+  label.append(select);form.append(label,el("small","",id==="finances"?"The administrator manages all accounts. Members of the selected Space can read the entire household book, including transactions, balances and notes.":"The administrator always has access. Space membership opens the app. Item sharing stays separate. Changing this setting ends existing app keys."));
   access.append(form);
   submit(form,"Save access",({space})=>mutate("app-access",{app:id,space},"App access updated"));
   const about=section("About");
@@ -180,7 +181,7 @@ function applications(){
     return;
   }
   const intro=el("p","app-intro",
-    (state.apps.length||state.disabled.length?"Manage bundled apps and Space access. Each person starts with private items.":"No applications installed. Enable only what you need. Core runs independently."));
+    (state.apps.length||state.disabled.length?"Manage bundled apps and Space access. Finances uses one household book.":"No applications installed. Enable only what you need. Core runs independently."));
   const grid=el("div","catalog");
   view.append(intro,grid);
   for(const [id,app] of Object.entries(firstParty)){
@@ -193,7 +194,7 @@ function applications(){
     const controls=el("div","app-controls");
     if(enabled)controls.append(button("Open",()=>navigate(id),"btn primary","next"));
     const space=state.spaceDirectory.find(s=>s.id===state.appSpaces[id]);
-    info.append(el("small","app-state",(enabled?"Enabled":state.disabled.includes(id)?"Installed · Off":"Available")+" · "+(space?"Space · "+space.name:state.appSpaces[id]?"Sharing off · Administrator only":"All members")));
+    info.append(el("small","app-state",(enabled?"Enabled":state.disabled.includes(id)?"Installed · Off":"Available")+" · "+(space?"Space · "+space.name:state.appSpaces[id]?"Sharing off · Administrator only":id==="finances"?"Administrator only":"All members")));
     controls.append(button("Settings",()=>appSettings(id),"text"));
     const toggle=()=>mutate("set-app",{app:id,enabled:!enabled},app.name+(enabled?" disabled":" enabled"));
     controls.append(button(enabled?"Disable":"Enable",()=>{
@@ -208,7 +209,7 @@ function applications(){
 function showBundles(){
   if(state.remoteAdmin)return;
   const section=block("Household backups");
-  section.append(el("p","","Household archives include Core settings and small app records. Back up the shared folder, large-file catalog and originals separately. Recovery starts with apps disabled and sharing withdrawn."),
+  section.append(el("p","","Household archives include Core settings and small app records. Back up Finances separately from inside the app. Back up the shared folder, large-file catalog and originals separately. Recovery starts with apps disabled and sharing withdrawn."),
     el("p","warning","Keep a verified replica and its key on separate media. Anyone with both can read the household’s private content."));
   const plan=state.schedule;
   line(section,"Daily household copy",plan.enabled?"On · A new copy is due 24 hours after the latest household backup.":"Off · Keep up to seven local household copies before scheduling pauses.",
@@ -793,6 +794,7 @@ async function uploadTransferChunks(file,job,progress,key,connected){
 function sameTransferFile(file,job){return file.size===job.total&&file.name===(job.source_name||job.name)&&(!job.source_modified||file.lastModified===job.source_modified);}
 
 async function openApp(id,personal=false,legacy=false){
+  if(id==="finances")return openFinances();
   if(id==="photos")return openPhotos();
   if(id==="audiobooks")return openAudiobooks();
 

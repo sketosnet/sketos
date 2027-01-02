@@ -62,6 +62,7 @@ fn app_name(app: App) -> &'static str {
         App::Mail => "mail",
         App::Music => "music",
         App::Audiobooks => "audiobooks",
+        App::Finances => "finances",
     }
 }
 fn app_label(app: App) -> &'static str {
@@ -75,6 +76,7 @@ fn app_label(app: App) -> &'static str {
         App::Mail => "Mail",
         App::Music => "Music",
         App::Audiobooks => "Audiobooks",
+        App::Finances => "Finances",
     }
 }
 fn parse_app(value: &str) -> Result<App> {

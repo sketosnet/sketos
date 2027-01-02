@@ -17,6 +17,7 @@ fn app(id: &str) -> Option<(&'static str, &'static [u8])> {
         "events" => ("Events", include_bytes!("../../../web/icons/events.png")),
         "tasks" => ("Tasks", include_bytes!("../../../web/icons/tasks.png")),
         "audiobooks" => ("Audiobooks", include_bytes!("../../../web/icons/files.png")),
+        "finances" => ("Finances", include_bytes!("../../../web/icons/files.png")),
         "music" => ("Music", include_bytes!("../../../web/icons/files.png")),
         "mail" => ("Mail", include_bytes!("../../../web/icons/mail.png")),
         _ => return None,
