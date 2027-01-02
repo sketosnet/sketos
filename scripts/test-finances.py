@@ -107,6 +107,41 @@ class Finances(fixtures.LargeFiles):
         self.assertEqual([balance(k) for k in [bank,loan,wallet,plan,"interest","valuation"]],
                          [80000,-9925000,10000,1015000,25000,-5000])
 
+    def test_edited_categories_quick_post_undo_and_card_match(self):
+        bank=self.account("Checking","checking",50000)
+        card=self.account("Card","card",8000)
+        category=self.call("account",kind="expense",name="Pet costs")["id"]
+        self.call("edit",account=category,name="Pet care",group="Household")
+        current=next(a for a in self.book["accounts"] if a["id"]==category)
+        self.assertEqual((current["name"],current["group"]),("Pet care","Household"))
+        self.assertEqual(len(self.book["entries"]),2)
+
+        def imported(account,name,n):
+            self.call("import",account=account,rows=[dict(date=DAY,name=name,amount=n)])
+            return next(row["id"] for row in self.book["feed"].values() if row["name"]==name)
+
+        source=imported(bank,"Market",-3750)
+        purchase=dict(account=bank,date=DAY,name="Market",kind="expense",amount=3750,
+                      split=[dict(account=category,amount=3750)])
+        self.call("resolve",source=source,decision="post",transaction=purchase)
+        posted=self.book["feed"][source]["entry"]
+        self.assertEqual(dict(self.book["entries"][-1]["lines"]),{bank:-3750,category:3750})
+        self.call("reverse",date=DAY,entry=posted,reason="Undo classification")
+        self.assertEqual(self.book["feed"][source]["status"],"review")
+        purchase["split"][0]["account"]="groceries"
+        self.call("resolve",source=source,decision="post",transaction=purchase)
+
+        credit=imported(card,"Payment received",2000)
+        debit=imported(bank,"Online transfer",-2000)
+        self.call("resolve",source=credit,decision="post",transaction=dict(
+            account=bank,other=card,amount=2000,kind="transfer",date=DAY,name="Payment received"))
+        payment=self.book["feed"][credit]["entry"]
+        self.call("resolve",source=debit,decision="match",entry=payment)
+        self.assertEqual(len(self.book["entries"]),6)
+        def total(key):
+            return sum(dict(e["lines"]).get(key,0) for e in self.book["entries"])
+        self.assertEqual([total(k) for k in [bank,card,category,"groceries"]],[44250,-6000,0,3750])
+
     def test_journal(self):
         bank=self.account("Checking","checking",240000)
         card=self.account("Card","card",42000)

@@ -58,7 +58,8 @@ async function openFinances(){
   let book,accounts,balances,entries,feeds,matched,reversals,locked,activeRegisters,review;
   let page="register",current="",expanded="",q="",start="",end="",rowLimit=100;
   let reportStart=today.slice(0,8)+"01",reportEnd=today,selectedCategory="",attempt=null;
-  let body,main,busy=false;
+  let body,main,lastClassified,busy=false;
+  const batchSizes=new Map();
   function derive(){
     accounts=new Map(book.accounts.map(a=>[a.id,a]));
     balances=new Map(book.accounts.map(a=>[a.id,0]));
@@ -154,15 +155,14 @@ async function openFinances(){
         side.append(btn);
       }
     }
-    if(book.admin)side.append(button("Add account",()=>accountEditor(),"text","plus"));
     side.append(link("Accounts & categories",()=>go("organize")));
     body.append(side);
   }
-  function render(){
+  function render(edit=null){
     if(!active())return;
     const tabs=el("nav","fin-tabs");
     tabs.setAttribute("aria-label","Finances");
-    const destinations=[["register","Register"],["review","Review"+(review.length?" ("+review.length+")":"")],["worth","Net worth"],["pnl","Income & spending"],["retire","Retirement"],["organize","Accounts"]];
+    const destinations=[["register","Register"],["review","Classify"+(review.length?" ("+review.length+")":"")],["worth","Net worth"],["pnl","Income & spending"],["retire","Retirement"],["organize","Accounts"]];
     if(book.admin)destinations.push(["manage","Connections & data"]);
     for(const [id,label] of destinations){
       const b=button(label,()=>go(id,id==="register"?current:""),"fin-tab");
@@ -177,57 +177,128 @@ async function openFinances(){
       const mobile=el("div","fin-mobile");
       const pick=options(mobile,"Register",[["","All transactions"],...list(activeRegisters)],current);
       pick.onchange=()=>go("register",pick.value);
-      if(book.admin)mobile.append(button("Add account",()=>accountEditor(),"text","plus"));
       main.append(mobile);
       registerPage();
-    }else ({organize,worth:reports,pnl:reports,retire:retirement,review:queue,manage})[page]();
+    }else if(page==="organize")organize(edit);
+    else ({worth:reports,pnl:reports,retire:retirement,review:queue,manage})[page]();
   }
-  function accountEditor(existing=null,initial="checking"){
-    const f=ask(existing?"Edit "+existing.name:"Add an account or category");
-    const type=options(f,"What would you like to track?",Object.entries(kinds),existing?.kind||initial);
-    type.disabled=!!existing;
-    const name=input(f,"Name",existing?.name||"");
-    const fields=el("div","fin-stack");f.append(fields);
-    const description=el("p","fin-explain");f.append(description);
-    let dep,day,opening,groupName,position,archive;
-    function draw(){
-      fields.replaceChildren();
-      const a={kind:type.value};
-      const choices=book.accounts.filter(b=>b.kind===a.kind||register(a)&&register(b));
-      groupName=input(fields,"Group (optional)",existing?.group||"","text",false);
-      groupName.placeholder=category(a)?"For example, Housing":folder(a);
-      if(!existing&&register(a)){
-        day=input(fields,"Starting date",today,"date");
-        opening=amountField(fields,debt(a)?"How much did you owe?":valued(a)?"What was it worth?":"Starting balance",0);
-      }
-      if(existing){
-        position=options(fields,"Position",choices.map((b,i)=>[String(book.accounts.indexOf(b)),String(i+1)+" · "+b.name]),String(book.accounts.indexOf(existing)));
-        archive=options(fields,"Availability",[["active","Active"],["closed","Archive and keep history"]],existing.archived?"closed":"active");
-      }
-      dep=valued(a)?options(fields,"Related debt",[["","None"],...list(activeRegisters.filter(debt))],existing?.debt):null;
-      description.textContent=category(a)?
-        "This category appears in "+(a.kind==="income"?"income":"spending")+" on your profit and loss report.":
-        (debt(a)?"What you owe · Liability. Enter debt as a positive number.":"What you own · Asset.")+
-        (existing?" The account type stays fixed.":" Your starting balance affects net worth without changing this month’s income or spending.");
-      if(a.kind==="wallet")description.append(" Use a wallet for money held in Venmo, Apple Cash or Vinted. When Apple Pay charges a card directly, record the purchase on that card.");
+  // Shortcuts from a register or Plaid open the same row as the Accounts tab.
+  function accountEditor(existing=null,initial="checking",onCreated=null){
+    if(!book.admin)return;
+    if(dialog.open)dialog.close();
+    const origin=page;
+    page="organize";
+    render({existing,kind:existing?.kind||initial,origin,onCreated});
+  }
+  function accountForm(edit,finish){
+    const {existing,kind}=edit;
+    const isAccount=register({kind});
+    const f=el("form","fin-inline");
+    f.setAttribute("aria-label",existing?"Edit "+existing.name:isAccount?"Add account":"Add "+kinds[kind].toLowerCase());
+    const row=group(isAccount?"fin-fields fin-account-fields":"fin-fields fin-category-fields");f.append(row);
+    const name=input(row,isAccount?"Account name":"Category name",existing?.name||"");
+    name.placeholder=isAccount?"e.g. Everyday checking":kind==="income"?"e.g. Freelance":"e.g. Pet care";
+    const types=Object.entries(kinds).filter(([kind])=>register({kind}));
+    const type=isAccount?options(row,"Type",types,kind):null;
+    if(type)type.disabled=!!existing;
+    const groupName=input(row,"Group",existing?.group||"","text",false);
+    groupName.maxLength=60;
+    const suggestions=el("datalist");suggestions.id="fin-group-options";
+    const groups=book.accounts.filter(a=>isAccount?register(a):a.kind===kind).map(a=>isAccount?folder(a):a.group);
+    for(const group of new Set(groups.filter(Boolean)))suggestions.append(new Option(group,group));
+    groupName.setAttribute("list",suggestions.id);f.append(suggestions);
+    const more=el("details"),summary=el("summary"),fields=group("fin-fields");
+    more.append(summary,fields);
+    const description=hint("");
+    let day,opening,dep,position,archive;
+    if(existing){
+      const choices=book.accounts.filter(b=>isAccount?register(b):b.kind===kind);
+      position=options(fields,"Position",choices.map((b,i)=>[String(book.accounts.indexOf(b)),String(i+1)+" · "+b.name]),String(book.accounts.indexOf(existing)));
+      archive=options(fields,"Availability",[["active","Active"],["closed","Archive and keep history"]],existing.archived?"closed":"active");
+    }else if(isAccount){
+      opening=amountField(fields,"Starting balance",0);
+      day=input(fields,"Starting date",today,"date");
     }
-    type.onchange=draw;draw();
-    submit(f,existing?"Save changes":"Add to books",async()=>{
-      const a={kind:type.value};
-      const p={action:existing?"edit":"account",name:name.value,kind:a.kind,group:groupName.value,debt:dep?.value||""};
+    if(isAccount){
+      const debts=registers().filter(a=>debt(a)&&(!a.archived||existing?.debt===a.id)&&!book.accounts.some(b=>b.debt===a.id&&b.id!==existing?.id));
+      dep=options(fields,"Related debt",[["","None"],...list(debts)],existing?.debt);
+    }
+    function update(){
+      const a={kind:type?.value||kind};
+      groupName.placeholder=isAccount?folder(a):"Optional";
+      if(dep)dep.parentElement.hidden=!valued(a);
+      if(existing){
+        summary.textContent="Position & availability"+(valued(a)?" · Related debt":"");
+        return;
+      }
+      if(!isAccount)return;
+      const label=debt(a)?"Amount owed":valued(a)?"Starting value":"Starting balance";
+      opening.parentElement.firstChild.textContent=label;
+      summary.textContent=label+" & date"+(valued(a)?" · Related debt":"");
+      description.textContent=debt(a)?"What you owe · Enter the debt as a positive amount.":a.kind==="wallet"?
+        "Use a wallet for a separate balance like Venmo or Apple Cash. Record Apple Pay purchases on the card charged.":
+        "What you own · Start with the balance before the first transaction. It affects net worth without adding income.";
+    }
+    if(type)type.onchange=update;
+    update();
+    if(existing||isAccount)f.append(more);
+    if(isAccount&&!existing)f.append(description);
+    const cancel=()=>{if(!f.hasAttribute("aria-busy"))finish();};
+    f.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();cancel();}});
+    fields.addEventListener("invalid",()=>{more.open=true;},true);
+    submit(f,existing?"Save":"Add",async()=>{
+      const a={kind:type?.value||kind};
+      const p={action:existing?"edit":"account",name:name.value,kind:a.kind,group:groupName.value,debt:valued(a)?dep.value:""};
       if(existing)Object.assign(p,{account:existing.id,position:Number(position.value),archived:archive.value==="closed"});
-      else if(register(a))Object.assign(p,{date:day.value,amount:cents(opening.value)});
-      await save(p,"Account settings saved",r=>{page=register(a)&&!p.archived?"register":"organize";current=page==="register"?r.id:"";expanded=q=start=end="";});
+      else if(isAccount){
+        try{Object.assign(p,{date:day.value,amount:cents(opening.value)});}
+        catch(e){more.open=true;opening.focus();throw e;}
+      }
+      const result=await call(p);
+      if(!f.isConnected){render();return;}
+      notice(existing?"Changes saved":isAccount?"Account added":"Category added");
+      finish(result.id,a.kind);
     },"Saving…");
+    row.append(tools(f.querySelector("button.primary"),link("Cancel",cancel)));
+    return f;
   }
-  function organize(){
+  function organize(edit){
     header("Accounts & categories","Accounts hold balances. Categories explain how you earned or spent money.");
-    if(book.admin)main.append(tools(button("New account",()=>accountEditor(),"btn primary","plus"),button("New category",()=>accountEditor(null,"expense"))));
-    for(const [name,filter] of [["Accounts",register],["Income",a=>a.kind==="income"],["Spending",a=>a.kind==="expense"]]){
-      main.append(title(name));
-      for(const a of book.accounts.filter(filter)){
-        const left=group("fin-label",strong(a.name),hint([a.group,kinds[a.kind],a.archived?"Archived":""].filter(Boolean).join(" · ")));
-        main.append(pair(left,tools(register(a)&&link("Register",()=>go("register",a.id)),book.admin&&link("Edit",()=>accountEditor(a)))));
+    for(const [section,kind] of [["Accounts","checking"],["Income categories","income"],["Spending categories","expense"]]){
+      const isAccount=register({kind});
+      const belongs=a=>isAccount?register(a):a.kind===kind;
+      const rows=group("fin-list",title(section));main.append(rows);
+      const editing=book.admin&&edit&&belongs(edit);
+      const addLabel=isAccount?"Add account":"Add "+kinds[kind].toLowerCase();
+      function inline(){
+        const form=accountForm(edit,(id,chosen)=>{
+          if(edit.origin!=="organize"){
+            go(edit.origin,edit.origin==="register"?(id||current):"");
+            if(id&&edit.onCreated)edit.onCreated(id);
+          }else if(id&&!edit.existing){
+            accountEditor(null,chosen);
+          }else{
+            render();
+            main.querySelector('[data-fin-edit="'+(edit.existing?.id||kind)+'"]')?.focus({preventScroll:true});
+          }
+        });
+        rows.append(form);
+        form.querySelector("input").focus();
+      }
+      if(editing&&!edit.existing)inline();
+      else if(book.admin){
+        const add=button(addLabel,()=>accountEditor(null,kind),"text fin-add","plus");
+        add.dataset.finEdit=kind;rows.append(add);
+      }
+      for(const a of book.accounts.filter(belongs)){
+        if(editing&&edit.existing===a){inline();continue;}
+        const left=group("fin-label",strong(a.name),hint([isAccount?kinds[a.kind]:"",isAccount?folder(a):a.group,a.archived?"Archived":""].filter(Boolean).join(" · ")));
+        const editButton=book.admin&&link("Edit",()=>accountEditor(a));
+        if(editButton){
+          editButton.dataset.finEdit=a.id;
+          editButton.setAttribute("aria-label","Edit "+a.name);
+        }
+        rows.append(pair(left,tools(isAccount&&link("Register",()=>go("register",a.id)),editButton)));
       }
     }
   }
@@ -267,7 +338,7 @@ async function openFinances(){
   }
   function reverse(e){
     const f=ask("Reverse "+e.name);
-    f.append(hint("This posts the opposite amounts. The original stays in the journal. Any bank matches return to review."));
+    f.append(hint("This posts the opposite amounts. The original stays in the journal. Any bank matches return to Classify."));
     const date=input(f,"Adjustment date",e.date,"date"),reason=input(f,"Reason");
     submit(f,"Post reversal",()=>save({action:"reverse",entry:e.id,date:date.value,reason:reason.value},"Reversal posted"));
   }
@@ -286,7 +357,7 @@ async function openFinances(){
     if(book.admin&&activeRegisters.length)actions.append(button("Add transaction",()=>editor(),"btn primary","plus"));
     if(a&&!a.archived){
       if(book.admin&&valued(a))actions.append(button("Update value",()=>valuation(a)));
-      actions.append(link("Statements",()=>reconcile(a)));
+      actions.append(link(book.admin?"Reconcile":"Statements",()=>reconcile(a)));
       if(book.admin)actions.append(link("Edit account",()=>accountEditor(a)));
       if(valued(a)&&marks(a).length){
         const values=el("details");values.append(el("summary","","Statement values & estimates"));
@@ -299,7 +370,7 @@ async function openFinances(){
     }
     if(actions.childElementCount)main.append(actions);
     const waiting=review.filter(f=>!a||a.id===f.account),holds=feeds.filter(f=>f.status==="pending"&&(!a||a.id===f.account));
-    if(waiting.length)main.append(pair(strong(waiting.length+" to review · "+waiting[0].name),button("Review",()=>go("review",a?.id||""),"btn"),"fin-alert"));
+    if(waiting.length)main.append(pair(strong(waiting.length+" to classify · "+waiting[0].name),button("Classify",()=>go("review",a?.id||""),"btn"),"fin-alert"));
     if(holds.length){
       const pending=el("details");pending.append(el("summary","",holds.length+" pending · Excluded from balances"));
       holds.forEach(f=>pending.append(pair(f.name,fmt(f.amount))));main.append(pending);
@@ -342,7 +413,7 @@ async function openFinances(){
     if(expanded)requestAnimationFrame(()=>table.querySelector('[aria-expanded="true"]')?.scrollIntoView({block:"nearest"}));
   }
   function editor(source=null,original=null){
-    const f=ask(source?"Review "+source.name:original?"Record a refund":"Add a transaction");
+    const f=ask(source?"Classify "+source.name:original?"Record a refund":"Add a transaction");
     if(source)f.append(hint(source.source+" · "+acc(source.account).name+" · "+change(source.amount)+" · "+shortDay(source.date)));
     const types=[["expense","Spend"],["income","Earn"],["transfer","Move money or pay a card"],["payment","Split a loan payment"],["refund","Refund"]];
     const choices=source?types.filter(([v])=>source.amount<0?["expense","transfer","payment"].includes(v):["income","refund","transfer"].includes(v)):original?[types[4]]:types;
@@ -457,7 +528,7 @@ async function openFinances(){
     submit(f,"Confirm value",()=>save({action:"value",account:a.id,date:day.value,name:name.value,note:note.value,amount:cents(amount.value)},"Value confirmed"));
   }
   function reconcile(a){
-    const f=ask(a.name+" statements");
+    const f=ask(book.admin?"Reconcile · "+a.name:a.name+" statements");
     const statements=book.statements.filter(s=>s.account===a.id);
     const prev=statements.filter(s=>s.closed).at(-1);
     for(const s of statements.slice().reverse()){
@@ -499,43 +570,104 @@ async function openFinances(){
     }
     day.onchange=draw;ending.oninput=calculate;draw();
   }
-  function reviewItem(f){
-    const a=acc(f.account);
+  function classification(f){
+    const a=acc(f.account),amount=Math.abs(f.amount),incoming=f.amount>0;
+    const block=el("section","fin-classify");
+    block.setAttribute("aria-label","Classify "+f.name);
+    const who=group("fin-label",strong(f.name),hint([a.name,shortDay(f.date),f.source].join(" · ")));
+    block.append(pair(who,strong(change(f.amount*sign(a))+(debt(a)?" owed":""))));
+    const resolve=(decision,extra,message,after)=>save({action:"resolve",source:f.id,decision,...extra},message,after);
+    function choices(label,items,describe,choose){
+      if(!items.length)return;
+      const buttons=group("fin-choices");
+      buttons.setAttribute("role","group");buttons.setAttribute("aria-label",label);
+      for(const item of items)buttons.append(button(describe(item),()=>choose(item),"fin-choice"));
+      block.append(group("fin-choice-row",el("span","",label),buttons));
+    }
+    const distance=e=>Math.abs(Date.parse(e.date)-Date.parse(f.date));
+    const matches=entries.filter(e=>valueOf(e,a.id)===f.amount&&!["valuation","opening","reverse"].includes(e.kind)&&!reversals.has(e.id)&&!matched.has(a.id+":"+e.id))
+      .sort((x,y)=>distance(x)-distance(y)).slice(0,15);
+    const matchLabel=e=>{
+      const other=e.lines.filter(([k])=>k!==a.id).map(([k])=>acc(k).name);
+      return [e.name,other.join(" + "),shortDay(e.date)].join(" · ");
+    };
+    choices("Match existing",matches,matchLabel,e=>resolve("match",{entry:e.id},"Matched without adding a second transaction"));
+    function post(kind,target){
+      const tx={kind,name:f.name,date:f.date,account:a.id,amount};
+      if(kind==="transfer"){
+        tx.account=incoming?target.id:a.id;
+        tx.other=incoming?a.id:target.id;
+      }else tx.split=[{account:target.id,amount}];
+      return resolve("post",{transaction:tx},"",()=>{
+        lastClassified={source:f.id,entry:book.feed[f.id].entry,version:book.version,label:kind==="transfer"?acc(tx.account).name+" → "+acc(tx.other).name:target.name};
+      });
+    }
+    // Don't offer a second one-click payment to the same account when an
+    // equal transfer is already in the journal within a week of bank posting.
+    const likelyTransfers=new Set(matches.filter(e=>["transfer","payment"].includes(e.kind)&&distance(e)<=7*86400000)
+      .flatMap(e=>e.lines.map(([id])=>id)));
+    const transfers=activeRegisters.filter(other=>other.id!==a.id&&other.opened<=f.date&&!likelyTransfers.has(other.id));
+    const chooseTransfer=()=>choices(incoming?"Transfer from":"Transfer to",transfers,b=>b.name,b=>post("transfer",b));
+    if(incoming&&debt(a))chooseTransfer();
+    if(incoming)choices("Income",categories("income"),b=>b.name,b=>post("income",b));
+    choices(incoming?"Refund for":"Spending",categories("expense"),b=>b.name,b=>post(incoming?"refund":"expense",b));
+    if(!incoming||!debt(a))chooseTransfer();
+    const skip=el("details");skip.append(el("summary","","Exclude"));
+    const form=el("form","fin-exclude");
+    const reason=input(form,"Reason for excluding");
+    submit(form,"Exclude transaction",()=>resolve("exclude",{reason:reason.value},"Transaction excluded"));
+    skip.append(form);
+    block.append(tools(link("Split or edit",()=>editor(f)),skip));
+    return block;
+  }
+  function changedItem(f){
     const form=ask(f.name);
-    const resolve=(decision,extra={})=>save({action:"resolve",source:f.id,decision,...extra},"Review updated");
-    form.append(hint(f.source+" · "+a.name+" · "+shortDay(f.date)),strong(change(f.amount*sign(a))+(debt(a)?" owed":"")));
-    if(f.entry){
-      form.append(hint("The source changed after posting. The journal is unchanged. Inspect it and make a correction if needed."));
-      form.append(link("Inspect posting",()=>{dialog.close();go("register",a.id,f.entry);}));
-      const reason=input(form,"How was this resolved?");
-      submit(form,"Acknowledge change",()=>resolve("acknowledge",{reason:reason.value}));return;
-    }
-    const candidates=entries.filter(e=>valueOf(e,a.id)===f.amount&&!["valuation","opening","reverse"].includes(e.kind)&&!reversals.has(e.id)&&!matched.has(a.id+":"+e.id))
-      .sort((x,y)=>Math.abs(Date.parse(x.date)-Date.parse(f.date))-Math.abs(Date.parse(y.date)-Date.parse(f.date)));
-    if(candidates.length){
-      form.append(title("Match existing"),hint("Matching links the bank record without adding another transaction."));
-      for(const e of candidates.slice(0,15))form.append(button("Match "+e.name+" · "+shortDay(e.date),()=>resolve("match",{entry:e.id})));
-    }
-    form.append(title("Record a new transaction"),button("Categorize, split or transfer",()=>editor(f),"btn primary"));
-    const skip=el("details");skip.append(el("summary","","Exclude a duplicate or unwanted row"));
-    const reason=input(skip,"Reason","","text",false);skip.append(link("Exclude",()=>resolve("exclude",{reason:reason.value})));form.append(skip);
+    form.append(hint(f.reason),hint("The source changed after posting. The journal is unchanged. Inspect it and make a correction if needed."));
+    form.append(link("Inspect posting",()=>{dialog.close();go("register",f.account,f.entry);}));
+    const reason=input(form,"How was this resolved?");
+    submit(form,"Acknowledge change",()=>save({action:"resolve",source:f.id,decision:"acknowledge",reason:reason.value},"Change acknowledged"));
   }
   function queue(){
-    header("Review bank activity","Review transactions before they affect your books. Match payments already recorded on the other account.");
+    header("Classify transactions",book.admin?"Choose a category or transfer account to post immediately. Match a payment already in your books to avoid counting it twice.":"These bank transactions are waiting for the administrator.");
     if(current)main.append(link("Show all accounts",()=>go("review")));
+    if(book.admin&&lastClassified?.version===book.version&&(!current||book.feed[lastClassified.source].account===current)){
+      const {source,entry,label}=lastClassified;
+      const f=book.feed[source];
+      const undo=()=>save({action:"reverse",entry,date:f.date,reason:"Undo classification"},"Reversed and returned to Classify");
+      const result=pair(group("fin-label",strong(f.name+" · "+fmt(Math.abs(f.amount))),hint(label)),tools(link("View entry",()=>go("register",f.account,entry)),link("Undo",undo)),"fin-receipt");
+      result.setAttribute("role","status");
+      main.append(result);
+    }
     const rows=feeds.filter(f=>!current||f.account===current).sort((a,b)=>b.date.localeCompare(a.date));
-    for(const [label,statuses] of [["Needs review",["review","changed"]],["Pending · excluded from balances",["pending"]],["Excluded",["excluded"]]]){
+    for(const [label,statuses] of [["To classify",["review","changed"]],["Pending · excluded from balances",["pending"]],["Excluded",["excluded"]]]){
       const items=rows.filter(f=>statuses.includes(f.status));
-      if(!items.length&&label!=="Needs review")continue;
+      if(!items.length&&label!=="To classify")continue;
       main.append(title(label+" · "+items.length));
       if(!items.length)main.append(hint("You’re up to date."));
-      for(const f of items){
-        const a=acc(f.account);
-        const who=group("fin-label",strong(f.name),hint([a.name,shortDay(f.date),f.source,f.reason].filter(Boolean).join(" · ")));
-        const action=!book.admin?null:f.status==="excluded"?link("Reopen",()=>save({action:"resolve",source:f.id,decision:"reopen"},"Returned to review")):
-          f.status==="pending"?null:button("Review",()=>reviewItem(f));
-        main.append(pair(who,tools(strong(change(f.amount*sign(a))+(debt(a)?" owed":"")),action)));
+      // Keep large imports responsive, leaving every choice visible on each displayed transaction.
+      const list=group("fin-batch");main.append(list);
+      let index=0;
+      function showMore(limit){
+        const batch=items.slice(index,limit);
+        for(const f of batch){
+          if(book.admin&&f.status==="review"){list.append(classification(f));continue;}
+          const a=acc(f.account);
+          const who=group("fin-label",strong(f.name),hint([a.name,shortDay(f.date),f.source,f.reason].filter(Boolean).join(" · ")));
+          const action=!book.admin?null:f.status==="excluded"?link("Reopen",()=>save({action:"resolve",source:f.id,decision:"reopen"},"Returned to Classify")):
+            f.status==="changed"?button("Inspect change",()=>changedItem(f)):null;
+          list.append(pair(who,tools(strong(change(f.amount*sign(a))+(debt(a)?" owed":"")),action)));
+        }
+        index+=batch.length;
+        if(index<items.length){
+          const more=link("Show more ("+(items.length-index)+" remaining)",()=>{
+            more.remove();
+            batchSizes.set(statuses[0],index+10);
+            showMore(index+10);
+          });
+          list.append(more);
+        }
       }
+      showMore(batchSizes.get(statuses[0])||10);
     }
     if(book.admin)main.append(tools(link("Connections and imports →",()=>go("manage"))));
   }
@@ -562,7 +694,7 @@ async function openFinances(){
     if(from)from.onchange=()=>{if(from.value){reportStart=from.value;render();}};
     through.onchange=()=>{if(through.value){reportEnd=through.value;render();}};
     if(!valid){main.append(hint("Choose a start date on or before the end date."));return;}
-    if(review.length)main.append(pair(hint(review.length+" bank items await review. These totals use your journal."),link("Review",()=>go("review")),"fin-alert"));
+    if(review.length)main.append(pair(hint(review.length+" bank items await classification. These totals use your journal."),link("Classify",()=>go("review")),"fin-alert"));
     const data=group("fin-reports");main.append(data);
     function column(name,filter,empty){
       const col=group("fin-stack",title(name));
@@ -637,7 +769,7 @@ async function openFinances(){
   function csvImport(){
     const f=ask("Import a bank CSV");
     const acct=options(f,"Destination register",list(activeRegisters.filter(a=>!valued(a))),current);
-    f.append(hint("Use a UTF-8, comma-separated file with a header. Dates must be YYYY-MM-DD. Each row will wait for review."));
+    f.append(hint("Use a UTF-8, comma-separated file with a header. Dates must be YYYY-MM-DD. Each row will appear in Classify."));
     const file=input(f,"Choose CSV","","file");
     const below=group("fin-stack");f.append(below);
     let rows=[];
@@ -684,10 +816,10 @@ async function openFinances(){
         below.onchange=update;update();
       }catch(e){below.append(hint(e.message));}
     };
-    submit(f,"Send to review",async()=>{
+    submit(f,"Send to Classify",async()=>{
       if(!rows.length)throw Error("Check the file and column selection.");
       const r=await save({action:"import",account:acct.value,rows},"",()=>{page="review";current=acct.value;});
-      notice(r.added+" added for review · "+r.skipped+" previously imported");
+      notice(r.added+" sent to Classify · "+r.skipped+" previously imported");
     });
   }
   function backup(mode){
@@ -733,13 +865,13 @@ async function openFinances(){
       attempt=null;dialog.close();render();notice("Review your account mappings before syncing.");
     },"Checking…");
   }
-  function connectAccount(i,a){
+  function connectAccount(i,a,preferred=""){
     const f=ask("Map "+a.name);
     const fits=v=>a.kind==="credit"?v.kind==="card":a.kind==="depository"?["checking","savings","wallet","cash"].includes(v.kind):a.kind==="investment"&&["investment","retirement"].includes(v.kind);
     const choices=activeRegisters.filter(v=>fits(v)&&!observed(v.id));
     f.append(hint("Choose a compatible register. Only activity from its starting date is eligible. Use an opening balance from before that activity to avoid double counting."));
-    if(!choices.length){f.append(button("Create a register first",()=>accountEditor(null,a.kind==="credit"?"card":a.kind==="investment"?"retirement":"checking")));return;}
-    const target=options(f,"Register",list(choices));
+    if(!choices.length){f.append(button("Create a register first",()=>accountEditor(null,a.kind==="credit"?"card":a.kind==="investment"?"retirement":"checking",id=>connectAccount(i,a,id))));return;}
+    const target=options(f,"Register",list(choices),preferred);
     submit(f,"Map account",()=>save({action:"map",item:i.id,remote:a.key,account:target.value},"Mapped. Sync the connection to review its activity."));
   }
   function disconnect(i){
@@ -760,10 +892,10 @@ async function openFinances(){
           a.local?link(acc(a.local).name,()=>go("register",a.local)):supported?link("Map register",()=>connectAccount(i,a)):hint("Unsupported")));
       }
       if(i.history)card.append(hint(i.history.replaceAll("_"," ").toLowerCase()));
-      card.append(tools(button("Sync now",()=>save({action:"sync",item:i.id},"Sync completed. Check Review for new activity.")),link("Reconnect",()=>plaidStart(i)),link("Disconnect",()=>disconnect(i))));
+      card.append(tools(button("Sync now",()=>save({action:"sync",item:i.id},"Sync completed. Check Classify for new activity.")),link("Reconnect",()=>plaidStart(i)),link("Disconnect",()=>disconnect(i))));
       main.append(card);
     }
-    main.append(title("Statements & exports"),hint("CSV imports wait for review. Exports contain readable financial information. Store them privately."));
+    main.append(title("Statements & exports"),hint("CSV imports appear in Classify. Exports contain readable financial information. Store them privately."));
     const controls=tools();
     if(activeRegisters.some(a=>!valued(a)))controls.append(button("Import CSV",csvImport));
     controls.append(link("Journal CSV",csvExport),link("Export JSON",()=>download("finances-"+today+".json",JSON.stringify(book,null,2),"application/json")));
